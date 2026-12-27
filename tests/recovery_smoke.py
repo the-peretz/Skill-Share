@@ -42,6 +42,10 @@ async def save():
         await gateway.persist(conn, installation, gateway.Connection("https://127.0.0.1", "fixture", "fake"))
 asyncio.run(save())
 """)
+    sql(f"""DELETE FROM skill_jobs WHERE version_id='{item["id"]}';
+        UPDATE skill_versions SET status='released' WHERE id='{item["id"]}';
+        INSERT INTO release_deliveries(version_id, channel, destination, attempts, lease, due)
+        VALUES ('{item["id"]}', 'slack', 'old', 1, gen_random_uuid(), now()-interval '1 minute')""")
     backup = directory / "backup.dump"
     master = directory / "master.key"
     packages = directory / "packages"
@@ -77,12 +81,19 @@ asyncio.run(save())
 import asyncio, gateway
 from database import engine
 async def verify():
+    import connectors
+    from unittest.mock import patch
     assert not gateway.key_file.exists()
+    # An expired claim should be reclaimed. A changed destination must fail without sending.
+    with patch.dict(connectors.destinations, {"slack":"https://hooks.slack.com/services/T/B/changed"}), patch.object(connectors, "request") as send:
+        assert await connectors.process_one()
+        send.assert_not_called()
     async with engine.connect() as conn:
         await gateway.configure(conn)
         assert gateway.active == gateway.Connection("https://127.0.0.1", "fixture", "fake")
 asyncio.run(verify())
 """)
+    assert sql("SELECT status FROM release_deliveries") == "failed"
     compose(*restored, "stop", "api")
     return restored
 
@@ -91,7 +102,26 @@ def main(directory):
     signal.signal(signal.SIGTERM, shutdown)
     print(f"Testing {PROJECT}", flush=True)
     try:
+        compose("build", "api", timeout=180)
+        compose("up", "--wait", "--wait-timeout", "45", "db", timeout=60)
+        compose("run", "--rm", "--no-deps", "-T", "api", "python", "-c", """
+import asyncio
+from schema import config, command, engine
+def legacy(conn):
+    config.attributes["connection"] = conn
+    command.upgrade(config, "0014")
+async def build():
+    async with engine.begin() as conn:
+        await conn.run_sync(legacy)
+asyncio.run(build())
+""")
+        assert sql("SELECT version_num FROM alembic_version") == "0014"
+        sql("""INSERT INTO departments(name) VALUES ('Legacy');
+            INSERT INTO users(email,name,password_hash,department_id,managed_department_id)
+            SELECT 'legacy@example.org','Legacy manager','unused',id,id FROM departments""")
         compose("up", "--build", "--wait", "--wait-timeout", "90", timeout=360)
+        assert sql("""SELECT count(*) FROM users u JOIN user_departments m ON m.user_id=u.id
+            WHERE u.department_id=m.department_id AND m.is_manager""") == "1"
         restored = recover(directory)
         version = sql("SELECT version_num FROM alembic_version")
         sql("UPDATE alembic_version SET version_num = 'unknown_revision'")

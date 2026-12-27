@@ -107,3 +107,15 @@ Omit the marketplace argument unless you have a trusted GitHub repository contai
 Undo requires unchanged managed files. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets. Resolve conflicts manually before retrying.
 
 For [Claude Code OAuth](https://code.claude.com/docs/en/mcp), match both options to the [registered client](oauth.md). The example uses the exact callback `http://localhost:8123/callback`. Omit both options if OAuth is disabled.
+
+## Additional MCP operations
+
+An author grant enables `authored`, `scan` and, with a configured gateway, `propose`. Use `status` for scan and per-case results. Pass `files` and an `action` of `cases`, `plan`, `resource` or `repair` to `propose`. A resource needs an item with a path and purpose. Repair needs the slug and failed version ID. Inspect the change, then call `submit` with the replacement files, a new version and the failed version ID in `repair_of`. The server rechecks the latest version.
+
+An administrator with reviewer scope can call `skill_audit` with a slug. Deletion requires separate **Permanent deletion** consent during MCP device approval. Call `delete_preview` with a slug, show the impact to the operator and obtain explicit confirmation before `delete_skill` with that slug, version_id and exact confirmation string. Use a dedicated client and revoke the grant after use.
+
+## Installer artifacts
+
+The release builder renders a pinned installer and Homebrew formula from the wheel checksum. Use only artifacts from a matching verified release. The source templates contain placeholders. The 0.2.0 public release predates these artifacts.
+
+Run `sh install.sh "$HOME/.local/share/skill-share/new" /path/to/wheel.whl` with a fresh prefix and the matching wheel. The installer checks the digest, creates a private virtual environment and verifies the CLI version. Omit the wheel path only when the matching GitHub release exists. Add the prefix's bin directory to PATH. The generated skill-share.rb is intended for review before publishing to a tap.

@@ -96,8 +96,13 @@ resource "aws_iam_policy" "api" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["s3:GetObject", "s3:PutObject"]
+      Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObjectVersion"]
       Resource = local.objects
+      }, {
+      Effect    = "Allow"
+      Action    = "s3:ListBucketVersions"
+      Resource  = aws_s3_bucket.packages.arn
+      Condition = { StringLike = { "s3:prefix" = "packages/*" } }
     }]
   })
 }

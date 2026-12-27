@@ -161,12 +161,19 @@ export function Deliveries({ w }: { w: Workspace }) {
     <>
       <Title
         title="Release deliveries"
-        description="Only releases visible to the whole workspace qualify. A failed delivery leaves the local release available."
+        description="Configure release destinations and retry failed deliveries. Delivery failures leave local releases available."
       >
         <Refresh refresh={w.refresh} />
       </Title>
       <p>Enabled services · {w.capabilities.deliveries.join(", ") || "None"}</p>
       {feedback}
+      <Resource load={() => w.request<Hooks>("/notifications")}>
+        {(config) => <Notifications w={w} config={config} />}
+      </Resource>
+      <Resource load={() => w.request<Plugins>("/plugins")}>
+        {(config) => <PluginMappings w={w} config={config} />}
+      </Resource>
+      <h2>Delivery history</h2>
       <Resource load={() => w.request<Delivery[]>("/deliveries")}>
         {(rows) =>
           rows.length ? (
@@ -182,7 +189,7 @@ export function Deliveries({ w }: { w: Workspace }) {
                   <p>
                     {row.channel} · Attempts {row.attempts}
                   </p>
-                  {!row.available && row.status !== "delivered" && (
+                  {!row.available && row.status === "failed" && (
                     <small>Original destination unavailable</small>
                   )}
                   {row.status === "failed" && (
@@ -210,5 +217,270 @@ export function Deliveries({ w }: { w: Workspace }) {
         }
       </Resource>
     </>
+  );
+}
+
+type Hooks = { enabled: boolean; configured: string[] };
+
+function Notifications({ w, config }: { w: Workspace; config: Hooks }) {
+  const { run, busy, feedback } = useAction();
+  const [id, select] = useState(w.departments[0]?.id ?? "");
+  const [notice, show] = useState("");
+  const path = "/notifications/" + id;
+  const saved = config.configured.includes(id);
+  return (
+    <section className="panel stack">
+      <h2>Department Slack notifications</h2>
+      <p>
+        Announce the slug and version of releases restricted to this department.
+        Use a private channel limited to department members. Team-restricted
+        releases are excluded.
+      </p>
+      {!config.enabled && (
+        <p>
+          Ask the operator to set DEPARTMENT_SLACK_ENABLED=true to enable
+          delivery.
+        </p>
+      )}
+      {id ? (
+        <>
+          <label>
+            Department
+            <select
+              value={id}
+              disabled={busy}
+              onChange={(e) => {
+                select(e.target.value);
+                show("");
+              }}
+            >
+              {w.departments.map((d) => (
+                <option value={d.id} key={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {config.enabled && (
+            <form
+              key={id}
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const url = new FormData(form).get("hook");
+                run(async () => {
+                  show("");
+                  await w.request(path, { url });
+                  form.reset();
+                  w.refresh();
+                });
+              }}
+            >
+              <label>
+                Slack incoming webhook
+                <input
+                  type="password"
+                  name="hook"
+                  autoComplete="new-password"
+                  required
+                  maxLength={512}
+                  disabled={busy}
+                />
+              </label>
+              <button disabled={busy}>
+                {saved ? "Replace webhook" : "Save webhook"}
+              </button>
+            </form>
+          )}
+          {saved && (
+            <div className="row">
+              {config.enabled && (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      show("");
+                      await w.request(path + "/test", {});
+                      show("Test message sent.");
+                    })
+                  }
+                >
+                  Send test
+                </button>
+              )}
+              <button
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await w.request(path, undefined, "DELETE");
+                    w.refresh();
+                  })
+                }
+              >
+                Remove webhook
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <p>Add a department first.</p>
+      )}
+      {feedback}
+      {notice && <p role="status">{notice}</p>}
+    </section>
+  );
+}
+
+type Release = {
+  slug: string;
+  version: string;
+  version_id: string;
+  repo: string | null;
+  prefix: string | null;
+};
+type Plugins = {
+  default: string | null;
+  repositories: string[];
+  releases: Release[];
+};
+function PluginTarget({
+  w,
+  config,
+  item,
+}: {
+  w: Workspace;
+  config: Plugins;
+  item: Release;
+}) {
+  const { run, busy, feedback } = useAction();
+  const [repo, setRepo] = useState(item.repo ?? config.default ?? "");
+  const [prefix, setPrefix] = useState(item.prefix ?? "skills");
+  const [preview, setPreview] = useState("");
+  const [notice, show] = useState("");
+  const path = "/plugins/" + item.slug;
+  const target = { repo, prefix, version_id: item.version_id };
+  const saved =
+    repo === (item.repo ?? config.default) &&
+    prefix === (item.prefix ?? "skills");
+  return (
+    <div className="stack">
+      <label>
+        Destination repository
+        <select
+          disabled={busy}
+          value={repo}
+          onChange={(e) => {
+            setRepo(e.target.value);
+            setPreview("");
+            show("");
+          }}
+        >
+          {!config.repositories.includes(repo) && (
+            <option disabled value={repo}>
+              Unavailable
+            </option>
+          )}
+          {config.repositories.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Plugin folder
+        <input
+          value={prefix}
+          disabled={busy}
+          maxLength={160}
+          onChange={(e) => {
+            setPrefix(e.target.value);
+            setPreview("");
+            show("");
+          }}
+        />
+      </label>
+      <button
+        disabled={busy}
+        onClick={() =>
+          run(async () => {
+            const result = await w.request<{ path: string }>(
+              path + "/preview",
+              target,
+            );
+            setPreview(result.path);
+          })
+        }
+      >
+        Preview destination
+      </button>
+      {preview && (
+        <>
+          <code>
+            {repo}/{preview}
+          </code>
+          {saved ? (
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await w.request(path + "/republish", target);
+                  show(
+                    "Request accepted. Existing deliveries are reused. Refresh to see status.",
+                  );
+                })
+              }
+            >
+              Republish to GitHub
+            </button>
+          ) : (
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await w.request(path, target);
+                  w.refresh();
+                })
+              }
+            >
+              Save for future releases
+            </button>
+          )}
+        </>
+      )}
+      {feedback}
+      {notice && <p role="status">{notice}</p>}
+    </div>
+  );
+}
+function PluginMappings({ w, config }: { w: Workspace; config: Plugins }) {
+  const [slug, choose] = useState(config.releases[0]?.slug);
+  const item = config.releases.find((r) => r.slug === slug);
+  return (
+    <section className="panel stack">
+      <h2>GitHub plugin destinations</h2>
+      <p>
+        Only unrestricted releases qualify. Check the repository audience and
+        license before sending all package files in a pull request.
+      </p>
+      {!config.default ? (
+        <p>Ask your operator to enable GitHub sync.</p>
+      ) : item ? (
+        <>
+          <label>
+            Current release
+            <select value={slug} onChange={(e) => choose(e.target.value)}>
+              {config.releases.map((r) => (
+                <option key={r.slug} value={r.slug}>
+                  {r.slug} · {r.version}
+                </option>
+              ))}
+            </select>
+          </label>
+          <PluginTarget w={w} config={config} key={slug} item={item} />
+        </>
+      ) : (
+        <p>No eligible releases.</p>
+      )}
+    </section>
   );
 }

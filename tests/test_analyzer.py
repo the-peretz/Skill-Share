@@ -74,5 +74,31 @@ class Analysis(unittest.TestCase):
             scan(2, link / "nested")
 
 
+
+
+class Inventory(unittest.TestCase):
+    def test_coverage(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in ['ok','binary','linked']:
+                (root/name).mkdir()
+                (root/name/'SKILL.md').write_text('hello')
+            (root/'binary'/'x').write_bytes(b'\xff')
+            (root/'linked'/'x').symlink_to(root/'ok')
+            report = analyzer.inventory(root)
+            self.assertEqual(report['skills']['ok']['checked'], 1)
+            self.assertEqual(set(report['skipped']), {'linked','binary'})
+            self.assertFalse(report['complete'])
+
+    def test_external(self):
+        with TemporaryDirectory() as folder:
+            tool = Path(folder).resolve()/'tool'
+            for cmd,expected in [('echo oops','incomplete'),('exec sleep 2','incomplete'),
+                                 ("""echo '{"analysis_completeness":{"is_complete":true},"recommendation":"SAFE","findings":[]}'""",'clear')]:
+                tool.write_text('#!/bin/sh\n'+cmd+' > "$7"\n')
+                tool.chmod(0o700)
+                self.assertEqual(analyzer.inspect_snapshot({'SKILL.md':'hi'},tool,0.25),expected)
+
+
 if __name__ == "__main__":
     unittest.main()

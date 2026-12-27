@@ -24,6 +24,14 @@ class Fixture(BaseHTTPRequestHandler):
         if user["content"] == "wait":
             time.sleep(2)
         output = "Mira — Thursday" if "Mira" in user["content"] else "Unassigned"
+        if system["content"].startswith("Skill-Share authoring "):
+            action = system["content"].split()[2]
+            output = json.dumps({
+                "cases": {"cases": [{"input": "Mira sample", "contains": ["Mira"]}]},
+                "plan": {"plan": [{"path": "refs/sample.txt", "purpose": "Show an example"}]},
+                "resource": {"content": "Example reference"},
+                "repair": {"content": "Repaired instructions"},
+            }[action])
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps({"choices": [{"message": {"role": "assistant", "content": output},

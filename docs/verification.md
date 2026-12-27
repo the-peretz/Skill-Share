@@ -51,3 +51,20 @@ The diff check should pass on an unchanged checkout. The audit checks packages a
 Each smoke script prints its unique Compose project name, starts temporary services and tears them down on exit. The deployment smoke test runs locally against a temporary PostgreSQL TLS endpoint. The browser test creates a synthetic administrator, submits and approves a skill, verifies the downloaded archive and checks the mobile view. No provider tokens are needed.
 
 After an abrupt interruption, inspect the exact printed project using `docker compose -p "$project" ps -a` after setting `project` to that name. Only for a confirmed disposable test project, remove its local resources with `docker compose -p "$project" down --volumes --rmi local --remove-orphans`.
+
+## Roadmap checks
+
+Run the additional checks after committing all intended files in a disposable checkout. The release builder reads HEAD and writes only local files under releases. Use an empty output directory to avoid replacing existing artifacts.
+
+```sh
+python3 -B deployment/terraform/stack/test_stack.py
+terraform -chdir=deployment/terraform fmt -check -recursive
+terraform -chdir=deployment/terraform/stack init -backend=false -input=false
+terraform -chdir=deployment/terraform/stack validate
+python3.12 scripts/release.py
+git diff --check
+```
+
+The builder verifies the source manifest, wheel contents, installed version, generated installer in a temporary prefix and artifact checksums. Test Homebrew separately before publishing a tap. The recovery test starts at schema 0014 and exercises an expired delivery lease, restored gateway key and package, legacy manager backfill and startup refusal on unknown schema versions.
+
+The browser, registry, database and CLI journeys use disposable local services. External model, identity and delivery tests use fixtures. Terraform validation does not establish cloud connectivity, IAM effectiveness, deployment success or cost. Live JumpCloud, third-party MCP clients, the optional external scanner, Homebrew, AWS, GitHub exports and Slack delivery require separate operator validation.

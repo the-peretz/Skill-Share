@@ -47,6 +47,10 @@ async def check(job, connection):
     results = []
     try:
         for case in job.cases:
+            async with engine.connect() as conn:
+                if not (await query(conn, """SELECT 1 FROM skill_jobs
+                    WHERE version_id=:id AND lease=:lease""", id=job.id, lease=job.lease)).first():
+                    return None
             output = await gateway.complete(connection, files["SKILL.md"], case["input"])
             if connection is not gateway.active:
                 return CHANGED
@@ -96,6 +100,7 @@ async def process(job):
 async def run():
     while True:
         try:
+            await purge()
             job = await claim()
             if job:
                 await process(job)
@@ -103,3 +108,21 @@ async def run():
         except Exception:
             logging.warning("Validation worker interrupted. Pending jobs will resume.")
         await asyncio.sleep(1)
+
+
+async def purge():
+    async with engine.begin() as conn:
+        vid = (await query(conn, """
+            UPDATE package_purges SET attempts=attempts+1, due=now()+interval '1 minute'
+            WHERE version_id=(SELECT version_id FROM package_purges WHERE due<=now()
+                ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
+            RETURNING version_id
+        """)).scalar()
+    if vid:
+        try:
+            await asyncio.to_thread(storage.store.delete, vid)
+        except Exception:
+            logging.warning("Package purge deferred. Check storage permissions.")
+            return
+        async with engine.begin() as conn:
+            await query(conn, "DELETE FROM package_purges WHERE version_id=:vid", vid=vid)

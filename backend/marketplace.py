@@ -59,6 +59,8 @@ class Package(identity.Input):
 
 
 class Submission(Package):
+    source_id: UUID | None = None
+    repair_of: UUID | None = None
     slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)
     version: str = Field(pattern=r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$")
     name: identity.Name
@@ -216,7 +218,10 @@ async def inspection(slug: str, vid: UUID, user=Depends(identity.current_user),
     version = await visible_version(user, slug, vid, auth[0] != "portal")
     _, files, cases = await package(vid)
     await identity.record_read(user, slug, "skill.view", version["version"], auth[0])
-    return dict(version, files=files, cases=cases)
+    async with engine.connect() as conn:
+        source = (await query(conn, """SELECT repo,path,digest FROM community_sources c
+            JOIN skill_versions v ON v.source_id=c.id WHERE v.id=:id""", id=vid)).mappings().first()
+    return dict(version, files=files, cases=cases, **({"source":dict(source)} if source else {}))
 
 
 @router.get("/skills/{slug}/manifest")
@@ -257,6 +262,12 @@ async def preflight(body: Package, user=Depends(identity.current_user)):
     return {"checked": len(body.files), "findings": findings}
 
 
+def require_failed(version, source):
+    if (not version or str(version["id"]) != str(source) or version["status"] != "pending"
+            or "failed" not in (version["scan"], version["evaluation"])):
+        raise HTTPException(409, "Checks or version changed. Reload before repairing.")
+
+
 @router.post("/skills")
 async def submit(body: Submission, user=Depends(identity.current_user)):
     if not in_scope(user, body.team_id, body.department_id):
@@ -274,11 +285,18 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
                 raise HTTPException(403, "Owner, manager or administrator required")
             if (skill.team_id, skill.department_id) != (body.team_id, body.department_id):
                 raise HTTPException(409, "Scope is fixed for this skill")
+            if body.source_id:
+                digest = (await query(conn, """SELECT digest FROM community_sources
+                    WHERE id=:id AND state='approved' FOR SHARE""", id=body.source_id)).scalar()
+                if digest != storage.manifest(body.files)["SKILL.md"]:
+                    raise HTTPException(409, "Reviewed source unavailable or changed")
+            if body.repair_of:
+                require_failed(await latest(conn, body.slug), body.repair_of)
             result = await query(conn, """
-                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, submitted_by, changelog)
+                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, submitted_by, changelog, source_id)
                 VALUES (:id, :slug, :version, :name, :description, CAST(:manifest AS jsonb),
-                        CAST(:cases AS jsonb), :actor, :changelog) RETURNING *
-            """, id=vid, actor=user["id"], slug=body.slug, version=body.version, name=body.name,
+                        CAST(:cases AS jsonb), :actor, :changelog, :source_id) RETURNING *
+            """, id=vid, source_id=body.source_id, actor=user["id"], slug=body.slug, version=body.version, name=body.name,
                                  description=body.description, changelog=body.changelog,
                                  manifest=json.dumps(storage.manifest(body.files)),
                                  cases=json.dumps([case.model_dump() for case in body.cases]))
@@ -380,3 +398,41 @@ async def playground(body: Prompt, user=Depends(identity.current_user)):
         return {"output": await checks.generate(body.instruction, body.input)}
     except Exception:
         raise HTTPException(503, "Model unavailable") from None
+
+
+class Confirmation(identity.Input):
+    version_id: UUID
+    confirmation: str = Field(max_length=128)
+
+
+async def deletion_info(conn, slug):
+    if not await lock_skill(conn, slug):
+        raise HTTPException(404, "Skill unavailable")
+    row = await latest(conn, slug)
+    count = (await query(conn, "SELECT count(*) FROM skill_versions WHERE slug=:s", s=slug)).scalar()
+    return dict(version_id=str(row["id"]), confirmation=f"DELETE {slug}@{row['version']}", versions=count)
+
+
+@router.get("/skills/{slug}/deletion")
+async def preview_deletion(slug: str, actor=Depends(identity.admin)):
+    async with engine.begin() as conn:
+        return await deletion_info(conn, slug)
+
+
+@router.post("/skills/{slug}/deletion")
+async def delete_skill(slug: str, body: Confirmation, actor=Depends(identity.admin)):
+    async with engine.begin() as conn:
+        info = await deletion_info(conn, slug)
+        if str(body.version_id) != info["version_id"] or body.confirmation != info["confirmation"]:
+            raise HTTPException(409, "Check the latest version and confirmation")
+        versions = "SELECT id FROM skill_versions WHERE slug=:slug"
+        await query(conn, "INSERT INTO package_purges(version_id) " + versions, slug=slug)
+        for table in ("skill_jobs", "release_deliveries"):
+            await query(conn, f"DELETE FROM {table} WHERE version_id IN ({versions})", slug=slug)
+        await query(conn, """DELETE FROM drafts WHERE content->>'slug'=:slug
+                             AND content->>'source'='true'""", slug=slug)
+        await query(conn, "DELETE FROM skill_versions WHERE slug=:slug", slug=slug)
+        await query(conn, "DELETE FROM skills WHERE slug=:slug", slug=slug)
+        await audit(conn, actor["id"], "skill.delete", info["version_id"], skill=slug,
+                    client="mcp" if "mcp_scopes" in actor else "portal")
+        return dict(queued=info["versions"])

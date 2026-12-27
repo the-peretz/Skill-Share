@@ -1,3 +1,7 @@
+import { Guide } from "./guide";
+import { Groups } from "./groups";
+import { BookOpen } from "lucide-react";
+import { RepositoryReport } from "./repository";
 import { Consent, pendingAuthorization } from "./oauth";
 import { IdentityAccess } from "./access";
 import { Gateway } from "./gateway";
@@ -161,6 +165,8 @@ function Login({
 
 const links: [string, string, LucideIcon][] = [
   ["discover", "Discover", Compass],
+  ["groups", "Groups", Users],
+  ["guide", "Guide", BookOpen],
   ["installs", "My installs", Download],
   ["submit", "Submit skill", FilePlus2],
   ["community", "Community", Globe2],
@@ -219,6 +225,10 @@ function Portal(w: Workspace) {
     )
       return <p role="alert">Administrator access required.</p>;
     switch (route) {
+      case "groups":
+        return <Groups w={w} />;
+      case "guide":
+        return <Guide w={w} />;
       case "discover":
       case "review":
       case "installs":
@@ -238,7 +248,12 @@ function Portal(w: Workspace) {
         break;
       case "submit":
       case "community":
-        return <Editor w={w} community={route === "community"} />;
+        return (
+          <>
+            <Editor w={w} community={route === "community"} />
+            <RepositoryReport />
+          </>
+        );
       case "playground":
         return <Playground w={w} />;
       case "device":

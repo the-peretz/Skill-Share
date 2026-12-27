@@ -1,3 +1,5 @@
+import { Community } from "./community";
+import { Suggestions } from "./authoring";
 import { GithubPreview, Assistance } from "./connectors";
 import { useState } from "react";
 import { ArrowRight, FileUp, Play, Plus, Trash2 } from "lucide-react";
@@ -12,7 +14,13 @@ import {
 } from "./model";
 import { ModelNotice, ModelDisclosure, Options, Title, useAction } from "./ui";
 
-type FileRow = { path: string; content: string };
+import {
+  BundlePreview,
+  DraftControls,
+  type Saved,
+  type Resumed,
+  type FileRow,
+} from "./drafts";
 type Report = { checked: number; findings: Record<string, string[]> };
 function ScanPreview({
   w,
@@ -97,11 +105,87 @@ export function Editor({
       : [{ input: "", expected: "" }],
   );
   const { run, feedback, busy } = useAction();
+  const drafts = useAction();
   const upload = useAction();
   const [github, setGithub] = useState(false);
   const [imported, setImported] = useState(false);
-  const blocked = upload.busy || (community && !imported);
-  function replaceInstructions(content: string | null) {
+  const [current, setCurrent] = useState<Saved>();
+  const [sourceId, setSourceId] = useState<string>();
+  const [resumed, setResumed] = useState<Resumed>();
+  const [generation, setGeneration] = useState(0);
+  const [discarded, setDiscarded] = useState(false);
+  const failed =
+    !resumed &&
+    base &&
+    base.s.latest.id === base.v.id &&
+    base.v.status === "pending" &&
+    [base.v.scan, base.v.evaluation].includes("failed")
+      ? base.v
+      : undefined;
+  const locked = !!base || !!resumed?.source;
+  const blocked = drafts.busy || upload.busy || (community && !imported);
+  function scope(fields: Record<string, FormDataEntryValue>) {
+    return {
+      team_id: locked
+        ? base
+          ? base.s.team_id
+          : resumed?.team_id
+        : fields.team_id || null,
+      department_id: locked
+        ? base
+          ? base.s.department_id
+          : resumed?.department_id
+        : fields.department_id || null,
+    };
+  }
+  function save(form: HTMLFormElement) {
+    const fields = Object.fromEntries(new FormData(form));
+    drafts.run(async () => {
+      const draft = await w.request<Saved>(
+        current ? "/drafts/" + current.id : "/drafts",
+        {
+          ...fields,
+          ...scope(fields),
+          source: locked,
+          source_id: sourceId,
+          repair_of: resumed?.repair_of ?? failed?.id,
+          files,
+          cases,
+          revision: current?.revision,
+        },
+        current ? "PUT" : "POST",
+      );
+      setCurrent(draft);
+      setDiscarded(false);
+    });
+  }
+  function resume(id: string) {
+    drafts.run(async () => {
+      const draft = await w.request<Resumed>("/drafts/" + id);
+      setCurrent({ id: draft.id, revision: draft.revision });
+      setResumed(draft);
+      setSourceId(draft.source_id);
+      setGeneration((n) => n + 1);
+      setDiscarded(false);
+      setImported(!!draft.files[0].content.trim());
+      setFiles(draft.files);
+      setCases(draft.cases);
+    });
+  }
+  function discard() {
+    if (!current) return;
+    drafts.run(async () => {
+      await w.request(
+        "/drafts/" + current.id + "?revision=" + current.revision,
+        undefined,
+        "DELETE",
+      );
+      setCurrent(undefined);
+      setDiscarded(true);
+    });
+  }
+  function replaceInstructions(content: string | null, id?: string) {
+    setSourceId(id);
     setImported(content !== null);
     setFiles((rows) =>
       rows.map((f, i) => (i === 0 ? { ...f, content: content ?? "" } : f)),
@@ -124,9 +208,10 @@ export function Editor({
     await w.request("/skills", {
       ...fields,
       changelog: String(fields.changelog).trim() || null,
-      team_id: base ? base.s.team_id : fields.team_id || null,
-      department_id: base ? base.s.department_id : fields.department_id || null,
+      ...scope(fields),
       ...buildPackage(files, cases),
+      repair_of: resumed?.repair_of ?? failed?.id,
+      source_id: sourceId,
     });
     location.hash = "skill/" + fields.slug;
   }
@@ -144,6 +229,9 @@ export function Editor({
               : "Each submission creates an immutable version for review."
         }
       />
+      {community && w.capabilities.github_import && (
+        <Community w={w} apply={replaceInstructions} />
+      )}
       <form
         className="stack"
         onSubmit={(e) => {
@@ -180,7 +268,7 @@ export function Editor({
             <input
               type="file"
               accept=".md"
-              required
+              required={!imported}
               disabled={upload.busy}
               onChange={(e) => {
                 const picker = e.currentTarget;
@@ -192,7 +280,20 @@ export function Editor({
             {upload.feedback}
           </label>
         )}
-        <section className="panel stack">
+        <DraftControls
+          w={w}
+          current={current}
+          busy={busy || drafts.busy || upload.busy}
+          baseSlug={base?.s.slug}
+          save={save}
+          resume={resume}
+          discard={discard}
+        />
+        {discarded && (
+          <p role="status">Saved draft discarded. Current edits remain.</p>
+        )}
+        {drafts.feedback}
+        <section key={generation} className="panel stack">
           <h2>Skill details</h2>
           <label>
             Name
@@ -200,7 +301,7 @@ export function Editor({
               required
               name="name"
               maxLength={100}
-              defaultValue={base?.v.name}
+              defaultValue={resumed?.name ?? base?.v.name}
               placeholder="Meeting summary"
             />
           </label>
@@ -212,8 +313,8 @@ export function Editor({
                 name="slug"
                 maxLength={64}
                 pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                readOnly={!!base}
-                defaultValue={base?.s.slug}
+                readOnly={locked}
+                defaultValue={resumed?.slug ?? base?.s.slug}
                 placeholder="meeting-summary"
               />
             </label>
@@ -223,7 +324,7 @@ export function Editor({
                 required
                 name="version"
                 pattern="[0-9]+\.[0-9]+\.[0-9]+"
-                defaultValue={base ? "" : "1.0.0"}
+                defaultValue={resumed?.version ?? (base ? "" : "1.0.0")}
                 placeholder={base ? "Current " + base.s.latest.version : ""}
               />
             </label>
@@ -234,7 +335,7 @@ export function Editor({
               required
               name="description"
               maxLength={4096}
-              defaultValue={base?.v.description}
+              defaultValue={resumed?.description ?? base?.v.description}
               rows={3}
             />
           </label>
@@ -245,9 +346,11 @@ export function Editor({
               rows={2}
               maxLength={4096}
               defaultValue={
-                base && base.s.latest.id !== base.v.id
-                  ? "Restore v" + base.v.version
-                  : ""
+                resumed
+                  ? resumed.changelog
+                  : base && base.s.latest.id !== base.v.id
+                    ? "Restore v" + base.v.version
+                    : ""
               }
               placeholder="What changed in this version?"
             />
@@ -258,8 +361,8 @@ export function Editor({
               Team
               <select
                 name="team_id"
-                disabled={!!base}
-                defaultValue={base?.s.team_id ?? ""}
+                disabled={locked}
+                defaultValue={resumed?.team_id ?? base?.s.team_id ?? ""}
               >
                 <option value="">All teams</option>
                 <Options
@@ -273,8 +376,10 @@ export function Editor({
               Department
               <select
                 name="department_id"
-                disabled={!!base}
-                defaultValue={base?.s.department_id ?? ""}
+                disabled={locked}
+                defaultValue={
+                  resumed?.department_id ?? base?.s.department_id ?? ""
+                }
               >
                 <option value="">All departments</option>
                 <Options
@@ -295,6 +400,15 @@ export function Editor({
             <h2>Package files</h2>
             <p>Up to 64 UTF-8 files, 256 KiB each and 1 MiB total.</p>
           </div>
+          <BundlePreview
+            key={generation}
+            w={w}
+            disabled={busy || drafts.busy || upload.busy}
+            apply={(rows) => {
+              setFiles(rows);
+              setImported(true);
+            }}
+          />
           {!community && (
             <label>
               Replace package from a folder
@@ -392,6 +506,18 @@ export function Editor({
           </button>
           <ScanPreview w={w} files={files} disabled={!!blocked} />
         </section>
+        {w.capabilities.evaluation && (
+          <Suggestions
+            w={w}
+            files={files}
+            cases={cases}
+            setFiles={setFiles}
+            setCases={setCases}
+            failed={failed}
+            slug={base?.s.slug}
+            disabled={!!blocked || busy}
+          />
+        )}
         <section className="panel stack">
           <div>
             <h2>Evaluation cases</h2>

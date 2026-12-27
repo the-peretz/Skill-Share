@@ -79,7 +79,7 @@ class Device(Input):
 
 class Approval(Device):
     user_code: Secret
-    scopes: set[Literal["author", "reviewer"]] = set()
+    scopes: set[Literal["author", "reviewer", "delete"]] = set()
 
 
 class Exchange(Device):
@@ -172,7 +172,9 @@ async def current_user(request: Request, session=Depends(authenticated)):
     if audience == "portal" or (audience == "cli" and personal) or (
         audience == "cli" and request.method == "GET"
         and (route in ("/api/me", "/api/skills", "/api/registry")
-             or route.startswith(("/api/skills/", "/api/registry/")))
+             or route in ("/api/skills/{slug}", "/api/skills/{slug}/versions/{vid}",
+                          "/api/skills/{slug}/manifest", "/api/skills/{slug}/download")
+             or route.startswith("/api/registry/"))
     ):
         return user
     raise HTTPException(403, "Token scope denied")
@@ -472,7 +474,7 @@ async def approve(body: Approval, session=Depends(authenticated)):
         raise HTTPException(403, "Portal session required")
     if body.scopes and body.audience != "mcp":
         raise HTTPException(403, "MCP permissions require an MCP device")
-    if "reviewer" in body.scopes:
+    if {"reviewer","delete"} & body.scopes:
         await admin(user)
     scopes = sorted(body.scopes)
     await limit("approve:" + user["id"], 10)
@@ -524,3 +526,19 @@ if __name__ == "__main__":
 async def record_read(user, slug, action, version, client):
     async with engine.begin() as conn:
         await audit(conn, user["id"], action, slug, skill=slug, version=version, client=client)
+
+
+@router.get("/groups")
+async def group_directory(user=Depends(current_user)):
+    result = []
+    async with engine.connect() as conn:
+        for kind in ("team", "department"):
+            rows = await query(conn, f"""
+                SELECT g.id,g.name,ARRAY(
+                    SELECT u.name FROM users u JOIN user_{kind}s m ON m.user_id=u.id
+                    WHERE m.{kind}_id=g.id AND m.is_manager AND u.active ORDER BY u.name
+                ) AS managers FROM {kind}s g
+                WHERE :admin OR g.id=ANY(CAST(:ids AS uuid[])) ORDER BY g.name
+            """, admin=user["is_admin"], ids=user[kind+"_ids"])
+            result.extend(dict(row, kind=kind) for row in rows.mappings())
+    return result

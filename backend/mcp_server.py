@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
+import authoring
 import gateway
 import connectors
 import identity
@@ -43,7 +44,21 @@ class Decision(Version, marketplace.Review):
     pass
 
 
+class Target(identity.Input):
+    slug: str = marketplace.Submission.model_fields["slug"]
+
+
+class Removal(Target, marketplace.Confirmation):
+    pass
+
+
 WORKFLOWS = {
+    "authored": ("List my visible skills and latest checks.", identity.Input),
+    "scan": ("Run a static preflight on submitted files.", marketplace.Package),
+    "propose": ("Request cases, resource planning, generation or repair from the model.", authoring.Proposal),
+    "skill_audit": ("Read up to 500 audit events for one skill.", Target),
+    "delete_preview": ("Show the confirmation required to permanently delete every version.", Target),
+    "delete_skill": ("Permanently delete every version after explicit confirmation.", Removal),
     "submit": ("Submit a skill or a new version of your skill for checks.", marketplace.Submission),
     "inspect": ("Inspect a version including its files and evaluation cases.", Version),
     "status": ("Read check results, review decision and release status.", Version),
@@ -62,11 +77,13 @@ def reviewer(user):
 def permissions(user):
     allowed = set()
     if "author" in user["mcp_scopes"]:
-        allowed.update(("submit", "inspect", "status", "retry"))
+        allowed.update(("authored", "scan", "submit", "inspect", "status", "retry"))
         if gateway.active:
-            allowed.add("assist")
+            allowed.update(("assist","propose"))
     if reviewer(user):
-        allowed.update(("pending", "inspect", "status", "review", "audit"))
+        allowed.update(("skill_audit", "pending", "inspect", "status", "review", "audit"))
+    if user["is_admin"] and "delete" in user["mcp_scopes"]:
+        allowed.update(("delete_preview","delete_skill"))
     return allowed
 
 
@@ -76,7 +93,7 @@ def tool_spec(name, description, fields):
     else:
         schema = {"type": "object", "required": fields, "additionalProperties": False,
                   "properties": {field: {"type": "string", "maxLength": 256} for field in fields}}
-    writes = ("install", "uninstall", "submit", "retry", "review", "assist")
+    writes = ("delete_skill", "propose", "install", "uninstall", "submit", "retry", "review", "assist")
     return {"name": name, "description": description, "inputSchema": schema,
             "annotations": {"readOnlyHint": name not in writes}}
 
@@ -92,6 +109,21 @@ async def workflow(user, name, args):
     body = WORKFLOWS[name][1].model_validate(args)
     # Keep portal manager and administrator powers out of MCP author grants.
     author = dict(user, is_admin=False, managed_team_ids=[], managed_department_id=None, managed_department_ids=[])
+    if name == "authored":
+        return [s for s in await catalog(author) if s["owner_id"] == author["id"]]
+    if name == "scan":
+        return await marketplace.preflight(body, author)
+    if name == "propose":
+        return await authoring.propose(body, author)
+    if name == "skill_audit":
+        async with engine.connect() as conn:
+            rows = await query(conn, "SELECT * FROM audit_events WHERE skill=:slug ORDER BY id DESC LIMIT 500",
+                               slug=body.slug)
+            return jsonable_encoder([dict(row) for row in rows.mappings()])
+    if name == "delete_preview":
+        return await marketplace.preview_deletion(body.slug, await identity.admin(user))
+    if name == "delete_skill":
+        return await marketplace.delete_skill(body.slug, body, await identity.admin(user))
     if name == "submit":
         return await marketplace.submit(body, author)
     if name == "retry":

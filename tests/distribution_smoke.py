@@ -326,6 +326,14 @@ def scoped_workflows(call, rpc, device, admin, other, default, files):
                   decision="approved")["decision"] == "approved"
     assert any(e["action"] == "skill.rejected" and e["detail"] == first["id"]
                for e in invoke(reviewer, "audit"))
+    assert invoke(author, "authored")[0]["slug"] == "draft"
+    denied(author, "skill_audit", slug="draft")
+    assert invoke(reviewer, "skill_audit", slug="draft")
+    denied(reviewer, "delete_preview", slug="draft")
+    eraser = device(admin, scopes=["delete"])
+    preview = invoke(eraser, "delete_preview", slug="draft")
+    assert invoke(eraser, "delete_skill", slug="draft", version_id=preview["version_id"],
+                  confirmation=preview["confirmation"])["queued"] == 2
     call("/api/logout", reviewer, {})
     call("/mcp", reviewer, {}, 401)
 

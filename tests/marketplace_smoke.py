@@ -273,7 +273,17 @@ def exercise():
     call(stale + "/review", admin, approve, 409)
     call(latest + "/review", admin, approve)
     wait(latest, evaluation="failed", status="pending", case_results=[False])
-    rejected = submit("1.0.4")
+    repair = dict(action="repair", slug="summary", version_id=latest.split("/")[-1], files=files)
+    call("authoring", reader, repair, 404)
+    replacement = call("authoring", owner, repair)
+    assert replacement == {"path": "SKILL.md", "content": "Repaired instructions"}
+    repaired_files = {**files, replacement["path"]: replacement["content"]}
+    rejected = submit("1.0.4", repair_of=repair["version_id"], files=repaired_files)
+    assert call(rejected, owner)["decision"] == "pending"
+    call(rejected + "/review", owner, approve, 403)
+    assert call(first, reader)["files"] == files
+    call("authoring", owner, repair, 409)
+    call("skills", owner, dict(body, version="1.0.41", repair_of=repair["version_id"]), 409)
     call(rejected + "/review", admin, {"decision": "rejected", "feedback": "Add a case"})
     assert call(rejected, owner)["feedback"] == "Add a case"
     assert call(first, owner)["name"] == body["name"]
@@ -317,6 +327,22 @@ def exercise():
     compose("exec", "-T", "api", "python", "-c", f"import os; os.chmod('{path}', 0o600); open('{path}', 'w').write('{{}}')")
     call(slug + "/download", reader, status=503)
     call(slug + "/manifest", reader, status=503)
+    endpoint = slug + "/deletion"
+    call(endpoint, owner, status=403)
+    call(endpoint, cli, status=403)
+    preview = call(endpoint, admin)
+    confirmation = dict(version_id=preview["version_id"], confirmation=preview["confirmation"])
+    call(endpoint, owner, confirmation, status=403)
+    call(endpoint, admin, dict(confirmation, confirmation="wrong"), 409)
+    assert call(endpoint, admin, confirmation)["queued"] > 0
+    call(slug, admin, status=404)
+    call(slug + "/manifest", reader, status=404)
+    assert sql("SELECT count(*) FROM skill_jobs") == "0"
+    deadline = time.monotonic()+35
+    while sql("SELECT count(*) FROM package_purges") != "0":
+        assert time.monotonic() < deadline
+        time.sleep(1)
+    compose("exec","-T","api","python","-c",f"import os; assert not os.path.exists('{path}')")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,9 @@ from uuid import UUID
 
 
 class Local:
+    def delete(self, version_id):
+        Path("/packages", str(UUID(str(version_id)))).unlink(missing_ok=True)
+
     def put(self, version_id, files):
         path = Path("/packages", str(UUID(str(version_id))))
         with path.open("x", encoding="utf8") as package:
@@ -35,6 +38,15 @@ class S3:
         self.client = boto3.client("s3", region_name=region, config=Config(
             connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 2},
         ))
+
+    def delete(self, version_id):
+        key = f"packages/{UUID(str(version_id))}"
+        # Remove only versions belonging to the generated, immutable package key.
+        pages = self.client.get_paginator("list_object_versions")
+        for page in pages.paginate(Bucket=self.bucket, Prefix=key):
+            for item in page.get("Versions", []) + page.get("DeleteMarkers", []):
+                if item["Key"] == key:
+                    self.client.delete_object(Bucket=self.bucket, Key=key, VersionId=item["VersionId"])
 
     def put(self, version_id, files):
         self.client.put_object(

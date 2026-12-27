@@ -84,3 +84,15 @@ Continue with the normal upgrade below. Never use `down --volumes` to upgrade.
 ## Upgrade
 
 Take a backup, rehearse the upgrade on the restore project and review changed environment variables. Build the target revision, start it with `docker compose up -d --build --wait` and verify health and a representative download. If migration fails, preserve logs and investigate the reported revision. Restore the earlier revision and its matching snapshot into fresh volumes for rollback. Do not mark an unknown migration as applied by hand.
+
+## Upgrading the 0.2.0 schema
+
+Quiesce submissions, validations and deliveries. Save a consistent database dump, package snapshot and the matching encryption key. Verify the restore on a disposable instance first. Upgrade from revision 0014 with the bundled migrator. Run one migration before starting the new external runtime. Local Compose migrates during startup. Verify revision 0021 and reconcile memberships, assignments, manager rights and pending deliveries before reopening access. Existing single department memberships are backfilled. Preview managed mappings before enabling multiple departments.
+
+Rollback requires stopping writers and restoring the matching pre-upgrade application, database, package snapshot and key. A downgrade can discard new data or fail with multiple memberships or pending purges. Reconcile identity changes and revocations since the backup. Check provider delivery history before retrying an interrupted job.
+
+## Permanent deletion
+
+An administrator can preview deletion on a skill page. Confirm the exact latest version. This removes every version, source-linked drafts, subscriptions, assignments, jobs and delivery records for that skill. The audit trail remains. The worker retries package cleanup after a minute. Monitor `SELECT version_id, attempts, due FROM package_purges ORDER BY due` and resolve storage permissions or retention holds before declaring removal complete. Versioned S3 requires ListBucketVersions on the package prefix and DeleteObjectVersion on package objects.
+
+Requests already sent, personal copies, exported files, independent drafts and backups can survive deletion. Apply your retention procedures to those systems. After restoring an older backup, reconcile deletions before allowing users or integrations to reconnect.

@@ -15,6 +15,9 @@ import identity
 import gateway
 import connectors
 import marketplace
+import authoring
+import drafts
+import community
 import distribution
 import mcp_server
 import mcp_oauth
@@ -67,6 +70,9 @@ app.include_router(access.router)
 app.include_router(scim.router)
 app.add_exception_handler(scim.SCIMError, scim.error_response)
 app.include_router(marketplace.router)
+app.include_router(authoring.router)
+app.include_router(drafts.router)
+app.include_router(community.router)
 app.include_router(distribution.router)
 app.include_router(mcp_server.router)
 app.include_router(mcp_oauth.router)

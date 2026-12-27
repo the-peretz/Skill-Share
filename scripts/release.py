@@ -76,11 +76,21 @@ def main():
         source = work / f"Skill-Share-{VERSION}-source.zip"
         source_archive(commit, source, staging)
         wheel = build_wheel(work, staging)
+        assets = [source, wheel]
+        digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        with ZipFile(source) as archive:
+            for template in ("install.sh", "skill-share.rb.in"):
+                data = archive.read(PREFIX + "scripts/" + template).decode()
+                asset = work / template.removesuffix(".in")
+                asset.write_text(data.replace("@VERSION@", VERSION).replace("@SHA256@", digest))
+                assets.append(asset)
+        os.environ["PYTHON"] = sys.executable
+        run("sh", work / "install.sh", work / "isolated", wheel, cwd=work)
         sums = work / "SHA256SUMS"
         sums.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-                                for p in (source, wheel)))
+                                for p in assets))
         OUTPUT.mkdir(parents=True, exist_ok=True)
-        for asset in (source, wheel, sums):
+        for asset in [*assets, sums]:
             shutil.copyfile(asset, OUTPUT / asset.name)
         run("shasum", "-a", "256", "-c", sums.name, cwd=OUTPUT)
         print(f"Verified {commit} in {OUTPUT}")

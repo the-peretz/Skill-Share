@@ -175,10 +175,95 @@ def read_folder(path):
     return files
 
 
+def inspect_snapshot(files, tool, timeout=15):
+    import subprocess
+    import tempfile
+    if not tool.is_absolute():
+        return "incomplete"
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            snapshot = base / "skill"
+            for name, text in files.items():
+                target = snapshot / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("x", encoding="utf8") as output:
+                    output.write(text)
+            report = base / "report.json"
+            subprocess.run([tool, "scan", snapshot, "--no-llm", "--format", "json", "--output", report],
+                           timeout=timeout, cwd=base, env={"PATH": os.defpath, "HOME": folder},
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True)
+            with report.open("rb") as stream:
+                data = stream.read(MAX_TOTAL + 1)
+            if len(data) <= MAX_TOTAL:
+                result = json.loads(data)
+                if (result["analysis_completeness"]["is_complete"] is True
+                        and isinstance(result["findings"], list)):
+                    return "clear" if result["recommendation"] == "SAFE" and not result["findings"] else "review"
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return "incomplete"
+
+
+def inventory(root, tool=None):
+    skills, skipped = {}, []
+    remaining = 4096
+
+    def walk(path, depth):
+        nonlocal remaining
+        label = str(path.relative_to(root))
+        try:
+            if depth > 10 or path.is_symlink() or len(label) > 300:
+                raise ValueError()
+            children = []
+            found = False
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    remaining -= 1
+                    if remaining < 0:
+                        raise ValueError()
+                    if entry.name == "SKILL.md":
+                        found = True
+                    if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
+                        children.append(Path(entry.path))
+            if found:
+                if len(skills) >= 32:
+                    raise ValueError()
+                files = read_folder(path)
+                if not files.get("SKILL.md","").strip():
+                    raise ValueError()
+                rows = analyze(files)
+                skills[label] = dict(checked=len(rows),
+                    findings={k:v["findings"] for k,v in rows.items() if not v["safe"]},
+                    external=inspect_snapshot(files, tool) if tool else "disabled")
+                return
+            for child in sorted(children):
+                if remaining < 0:
+                    break
+                walk(child, depth + 1)
+        except (OSError, ValueError):
+            skipped.append(label)
+
+    walk(root, 0)
+    complete = bool(skills) and not skipped and all(s["external"] != "incomplete" for s in skills.values())
+    return dict(skills=skills, skipped=skipped, complete=complete)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check an entire local text folder offline")
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--repository", action="store_true")
+    parser.add_argument("--skillspector", type=Path)
     args = parser.parse_args()
+    if args.repository:
+        result = inventory(args.folder, args.skillspector)
+        print(json.dumps(result, sort_keys=True))
+        if not result["complete"]:
+            return 2
+        return int(any(s["findings"] or s["external"] == "review" for s in result["skills"].values()))
+    if args.skillspector:
+        parser.error("--skillspector requires --repository")
     try:
         report = analyze(read_folder(args.folder))
     except (OSError, ValueError):

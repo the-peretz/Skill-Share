@@ -1,32 +1,32 @@
-# Workflow parity audit
+# Workflow coverage
 
-The tables describe the initial preview. The subsequent [Identity & Access implementation](federation.md) adds SCIM Groups, OIDC configuration, effective access reporting and filtered activity.
+This source branch extends the 0.2.0 preview. The public release remains a separate snapshot. Installations have their own schemas, account IDs and credentials. Back up before upgrading and keep existing provider secrets and private packages out of a public source tree.
 
-This review compares the initial public preview against the fixed reference inventory. It covers user workflows and static route and command inspection. No tenant data, private services or live providers were used. The two installations have distinct schemas, credentials and package identities.
-
-| Workflow | Available in the initial preview | Difference and release impact |
+| Workflow | Where to start | Boundaries |
 | --- | --- | --- |
-| Discover and navigate | Search, filter by team and status, sort by popularity, details, installs | Discovery combines several entry points. Separate department, team detail and guide pages are absent. |
-| Author | Text files, supporting files, test cases, scoped submission and revision | No persistent drafts, archive picker, changelog or repair wizard. Long forms can lose work. |
-| Review | Queue, role checks, per-case results, retries, immutable versions and history | No rejection feedback, visual comparison or restore-as-new-version flow. MCP can compare two releases. |
-| Publish | Bound approval, complete file coverage and nonempty passing cases on one version | The built-in scanner uses static text rules. No general repository scanner. A successful scan is a limited signal. |
-| Install | All twelve CLI command names, verified file sets, CLI, npm, MCP and browser downloads | Personal subscriptions replace automatic department installs. No automatic configuration of other clients. Device approval replaces browser callback automation. External clients must opt in. |
-| Manage | Administrators, owners, team and department managers, audit events and delivery retries | No per-department notification settings, release mappings, manual republish after success or permanent skill deletion. Restricted releases stay local. |
-| Identity | Local and optional OIDC login, SCIM Users, membership enforcement, revocation | SCIM Groups and general OAuth discovery are absent. Account links require explicit issuer and subject. MCP reviewer scope requires an administrator. |
-| Community | Local file and opt-in single-file public GitHub preview | No shared URL catalog or unrestricted repository ingestion. Review imported content before submission. |
-| AI | Draft generation, review, playground and evaluation | No guided case generation, resource planning, automated repair or repository analysis. The preview required operator settings for gateway configuration. |
-| MCP | Discovery, versions, files, comparison, subscriptions, optional author and reviewer tools | No general OAuth broker, authored-skills resource, repair wizard or permanent deletion. Audit access is global and requires reviewer scope. |
-| Deployment | Local Compose and optional TLS PostgreSQL, S3 and private bucket Terraform example | The local socket initially permits database administrator access. The cloud example provides storage infrastructure only. It does not provision an entire environment. |
+| Discover | Discover, Groups, Guide | A skill can require both a team and a department. Groups shows your memberships, scoped managers, visible releases and effective installs. Administrators see all groups. |
+| Identity | [Identity & Access](federation.md) | OIDC login, SCIM users and groups, previewed mappings and effective access. Multiple managed departments require opt-in. |
+| Author | Submit skill | Save up to 50 private drafts. Resume replaces editor contents. A stale revision cannot overwrite a newer one. Discard removes the saved copy. Submission leaves the draft intact. |
+| Import | Submit skill or Community | Preview UTF-8 ZIP and .skill archives up to 2 MiB with the normal 64-file, 256 KiB per file and 1 MiB unpacked limits. Review imports before replacing your files. |
+| Community | Shared public sources | GitHub import must be enabled. An independent administrator reviews the public SKILL.md. Imports verify the reviewed SHA-256 and retain origin. Changed files need a new review. Withdrawal prevents reuse through the directory. Check license and attribution separately. |
+| Model assistance | [LLM gateway](../README.md#connect-your-llm-gateway) | Suggestions send instructions and file paths. Repair can send a selected file, failure reason and failed cases. Review and accept each change. Proposals are limited to 32 KiB of JSON. Resubmit under a fresh version for checks and review. |
+| Release | Review queue | Inspect files, compare versions and check evaluation results. Restores and repairs create new submissions. Only releases with complete evidence can be distributed. |
+| Distribution | [Clients](clients.md) | Personal and automatic department installs coexist. Revocation blocks future reads. Sync leaves existing local copies alone. |
+| MCP | [OAuth](oauth.md) or device approval | One registered OAuth client with PKCE. Permanent deletion requires a separate device grant. |
+| Operations | [Deliveries](connectors.md) and skill details | Optional encrypted department hooks and mapped GitHub republishing. An administrator can preview and permanently remove a skill. Read [recovery limits](operations.md) first. |
+| Deployment | [Compose](../deployment/README.md) or [AWS](../deployment/terraform/stack/README.md) | Test identity, model, storage, logging and recovery in your own staging environment before production. |
 
-## Release candidate changes
+## Local repository scans
 
-- **Model setup.** Administrators can test and save an OpenAI-compatible gateway in the portal. The operator can instead pin credentials and a model. Model changes invalidate in-flight evaluation evidence.
-- **Authoring and review.** The editor supports folder import, preflight scanning and per-version changelogs. Reviewers can compare versions and leave private feedback. Restoring an earlier version creates a new submission. Independent approval is the production default.
-- **Scanning.** The offline folder command handles bounded UTF-8 trees without running package code. The server checks all submitted files and returns per-file findings. This does not provide arbitrary remote repository analysis.
-- **Deployment.** The bundled database uses peer authentication with a non-superuser. The external stack uses a separate migration service, restricted runtime credentials, an HTTPS overlay and file-backed secrets. Recovery tests cover gateway keys and packages.
+Run on a trusted POSIX host with a local, static checkout. Only point the optional adapter at a trusted, separately installed [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector) executable.
 
-## Remaining compatibility decisions
+```sh
+python3 backend/analyzer.py --repository ./skills > report.json
+python3 backend/analyzer.py --repository ./skills --skillspector /absolute/path/to/skillspector > report.json
+```
 
-Persistent drafts, guided repair and test generation, automatic department installations, client configuration, SCIM Groups, general-purpose OAuth discovery, per-department notifications and permanent deletion remain outside this candidate. Do not assume a drop-in replacement for an existing installation. The workflow tests use synthetic fixtures. They do not establish interoperability with a particular production identity provider, model or cloud account.
+The first SKILL.md in a directory tree defines the package root. Nested files belong to that package. Discovery is bounded to 4,096 entries, ten levels and 32 packages. The optional tool receives a temporary text snapshot with LLM analysis disabled and a 15-second timeout per package. Run it in an isolated environment. The adapter does not provide an OS sandbox.
 
-See [the verification guide](verification.md) for local execution and [the migration inventory](migration.md) for scope and test families.
+Open **Inspect a repository report** in the editor. Exit code 0 means no reported findings in the requested checks, 1 means review is needed and 2 means incomplete coverage. Disabled external checks provide no evidence. The release scanner runs independently. A clean report cannot guarantee safe behavior.
+
+See [verification](verification.md) for fixture coverage and live integration limits.

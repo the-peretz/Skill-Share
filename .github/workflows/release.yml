@@ -91,4 +91,4 @@ jobs:
           (cd "$GITHUB_WORKSPACE" && bash scripts/check-release.sh)
           gh release create v0.2.0 --verify-tag --title "Skill-Share 0.2.0" \
             --notes-file "$RUNNER_TEMP/notes" Skill-Share-0.2.0-source.zip \
-            skill_share-0.2.0-py3-none-any.whl SHA256SUMS
+            skill_share-0.2.0-py3-none-any.whl install.sh skill-share.rb SHA256SUMS

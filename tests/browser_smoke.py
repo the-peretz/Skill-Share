@@ -1,4 +1,5 @@
 """Run a complete user journey in a temporary stack with Playwright Chromium."""
+from io import BytesIO
 import os
 import signal
 import time
@@ -9,6 +10,47 @@ from playwright.sync_api import sync_playwright
 from runtime_smoke import PROJECT, ROOT, compose, shutdown
 
 FIXTURE = ("-f", "tests/fixture.yaml", "-f", "tests/gateway.yaml")
+
+
+def draft_access(page, admin_token):
+    def api(method, path, token=None, data=None, status=200):
+        response = page.request.fetch("/api/" + path, method=method, data=data,
+                                      headers={"Authorization": "Bearer " + (token or admin_token)})
+        assert response.status == status, (path, response.status)
+        if status == 200:
+            return response.json()
+
+    team = api("POST", "teams", data={"name": "Authors"})["id"]
+    credentials = dict(email="author@example.org", password="sample password")
+    author = api("POST", "users", data=dict(**credentials, name="Author", team_ids=[team]))
+    token = api("POST", "login", data=credentials)["token"]
+    body = dict(team_id=team, files=[dict(path="SKILL.md", content="private")])
+    draft = api("POST", "drafts", token, body)
+    path = "drafts/" + draft["id"]
+    assert not api("GET", "drafts")
+    api("GET", path, status=404)
+    api("PUT", path, data=dict(**body, revision=1), status=404)
+    api("DELETE", path + "?revision=1", status=404)
+    statuses = page.evaluate("""async ({path, token, body}) => {
+        const update = name => fetch("/api/" + path, {
+            method: "PUT",
+            headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+            body: JSON.stringify({...body, revision: 1, name})
+        }).then(r => r.status)
+        return Promise.all([update("First"), update("Second")])
+    }""", dict(path=path, token=token, body=body))
+    assert sorted(statuses) == [200, 409]
+    assert api("GET", path, token)["revision"] == 2
+    api("DELETE", path + "?revision=1", token, status=409)
+    api("PATCH", "users/" + author["id"], data={"team_ids": []})
+    token = api("POST", "login", data=credentials)["token"]
+    assert api("GET", "drafts", token) == [dict(id=draft["id"], revision=2, unavailable=True)]
+    api("GET", path, token, status=403)
+    api("PUT", path, token, dict(files=body["files"], revision=2), 403)
+    api("DELETE", path + "?revision=2", token, status=204)
+    assert not api("GET", "groups", token)
+    assert not api("GET", "drafts", token)
+    assert not api("GET", "skills")
 
 
 def journey(page, secret):
@@ -97,7 +139,44 @@ def journey(page, secret):
     page.get_by_label("Changelog").fill("Initial release")
     sample = (ROOT / "examples/meeting-summary/SKILL.md").read_text()
     page.get_by_label("SKILL.md content").fill(sample)
-    page.get_by_label("Input", exact=True).fill("Mira will prepare the agenda by Thursday.")
+    button("Save draft").click()
+    page.get_by_text("Saved revision 1", exact=True).wait_for()
+    page.reload()
+    page.locator('input[name="email"]').fill("casey@example.org")
+    page.locator('input[name="password"]').fill("temporary sample password")
+    with page.expect_response("**/api/login") as signed_in:
+        button("Sign in").click()
+    button("Resume").click()
+    page.get_by_text("Saved revision 1", exact=True).wait_for()
+    assert page.get_by_label("SKILL.md content").input_value() == sample
+    archive = page.get_by_label("Preview .skill or ZIP")
+    archive.set_input_files(dict(name="bad.zip", mimeType="application/zip", buffer=b"bad"))
+    page.get_by_text("Invalid or unsafe skill bundle.", exact=True).wait_for()
+    assert page.get_by_label("SKILL.md content").input_value() == sample
+    data = BytesIO()
+    with ZipFile(data, "w") as bundle:
+        bundle.writestr("SKILL.md", sample)
+        bundle.writestr("refs/example.txt", "example")
+    archive.set_input_files(dict(name="sample.skill", mimeType="application/zip", buffer=data.getvalue()))
+    button("Replace package").click()
+    assert page.get_by_label("refs/example.txt content").input_value() == "example"
+    button("Discard draft").click()
+    button("Confirm discard").click()
+    page.get_by_text("Saved draft discarded. Current edits remain.", exact=True).wait_for()
+    draft_access(page, signed_in.value.json()["token"])
+    button("Suggest cases").click()
+    button("Use case 1").click()
+    assert page.get_by_role("textbox", name="Input", exact=True).input_value() == "Mira sample"
+    button("Plan supporting files").click()
+    button("Generate refs/sample.txt").click()
+    page.get_by_text("Example reference", exact=True).wait_for()
+    button("Dismiss suggestions").click()
+    assert not page.get_by_label("refs/sample.txt content").count()
+    button("Plan supporting files").click()
+    button("Generate refs/sample.txt").click()
+    button("Add refs/sample.txt").click()
+    assert page.get_by_label("refs/sample.txt content").input_value() == "Example reference"
+    page.get_by_role("textbox", name="Input", exact=True).fill("Mira will prepare the agenda by Thursday.")
     page.get_by_placeholder("One per line").fill("Mira\nThursday")
     button("Submit for review").click()
     page.get_by_text("You submitted this version.", exact=False).wait_for()
@@ -152,6 +231,13 @@ def journey(page, secret):
     page.locator('nav a[href="#installs"]').click()
     page.get_by_text("Meeting summary", exact=True).wait_for()
     layout()
+    page.locator('nav a[href="#guide"]').click()
+    page.get_by_role("heading", name="Getting started").wait_for()
+    for href in page.locator("main article a").evaluate_all("links => links.map(a => a.hash)"):
+        assert page.locator(f'nav a[href="{href}"]').count()
+    page.locator('nav a[href="#groups"]').click()
+    page.get_by_label("Find a group").fill("Authors")
+    page.get_by_role("heading", name="Authors").wait_for()
     page.set_viewport_size({"width": 390, "height": 844})
     layout()
     button("Navigation").click()

@@ -60,7 +60,7 @@ whether greenlet and pycparser are installed.
 | [jmespath 1.1.0](https://pypi.org/project/jmespath/1.1.0/#files) | Transitive | MIT |
 | [mako 1.4.3](https://pypi.org/project/mako/1.4.3/#files) | Transitive | MIT |
 | [markupsafe 3.0.4](https://pypi.org/project/markupsafe/3.0.4/#files) | Transitive | BSD-3-Clause |
-| [oauthlib 3.3.1](https://pypi.org/project/oauthlib/3.3.1/#files) | Direct | BSD-3-Clause |
+| [oauthlib 4.0.1](https://pypi.org/project/oauthlib/4.0.1/#files) | Direct | BSD-3-Clause |
 | [opentelemetry-api 1.46.2](https://pypi.org/project/opentelemetry-api/1.46.2/#files) | Transitive | Apache-2.0 |
 | [pycparser 3.12](https://pypi.org/project/pycparser/3.12/#files) | Transitive | BSD-3-Clause |
 | [pydantic 2.14.4](https://pypi.org/project/pydantic/2.14.4/#files) | Transitive | MIT |

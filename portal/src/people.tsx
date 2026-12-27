@@ -135,6 +135,13 @@ export function Device({ w }: Props) {
                   release and trigger configured integrations.
                 </label>
               )}
+              {w.user.is_admin && (
+                <label className="row">
+                  <input type="checkbox" name="scope" value="delete" />
+                  Permanent deletion · Allow this client to delete all versions
+                  of a skill after exact confirmation.
+                </label>
+              )}
             </fieldset>
           )}
           <label className="row" key={client + code}>

@@ -33,6 +33,7 @@ export interface Version {
   created_at: string;
 }
 export interface Inspection extends Version {
+  source?: { repo: string; path: string; digest: string };
   name: string;
   description: string;
   changelog: string | null;

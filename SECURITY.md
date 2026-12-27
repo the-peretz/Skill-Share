@@ -7,3 +7,7 @@ If you discover a security issue, contact your deployment administrator privatel
 Include the revision, affected configuration, expected and observed behavior, and a minimal synthetic reproduction. Maintainers should acknowledge receipt privately, isolate affected releases, coordinate a fix and publish remediation steps after affected operators have a path to update.
 
 Please report issues affecting the 0.2.0 preview or the main branch. Earlier development snapshots are unsupported.
+
+## Additional trust boundaries
+
+Treat model suggestions, archives and public repository files as untrusted. Review their contents and licensing before use. Limit third-party scanner execution to isolated hosts. Keep the gateway encryption key separate from database backups. A client granted MCP deletion rights can remove all versions of a skill. Grant that permission only to a trusted device for the duration of the task. Follow the [purge and restore procedure](docs/operations.md) for retained copies.

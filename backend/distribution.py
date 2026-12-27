@@ -118,11 +118,6 @@ async def registry(user=Depends(current_user)):
     return await catalog(user, released_only=True)
 
 
-@router.get("/registry/{slug}/manifest")
-async def manifest(slug: str, user=Depends(current_user)):
-    return (await read_release(user, slug))[0]
-
-
 async def details(user, slug):
     rows = await catalog(user, released_only=True, slug=slug)
     if not rows:
@@ -181,3 +176,8 @@ async def npm_download(slug: str, filename: str, request: Request, user=Depends(
     blob = await asyncio.to_thread(tarball, meta, files, scoped)
     await record_read(user, slug, "skill.download", meta["version"], "npm")
     return Response(blob, media_type="application/octet-stream")
+
+
+@router.get("/registry/{slug}/manifest")
+async def manifest(slug: str, user=Depends(current_user)):
+    return (await read_release(user, slug))[0]

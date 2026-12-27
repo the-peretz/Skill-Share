@@ -418,6 +418,7 @@ function Details({ w, s }: { w: Workspace; s: Detail }) {
           </code>
         </div>
         {s.released && <Release w={w} s={s} />}
+        {w.user.is_admin && <DeleteSkill w={w} slug={s.slug} />}
         <section className="panel stack">
           <div className="between">
             <h2>Version history</h2>
@@ -476,6 +477,12 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
           <h3>{v.name}</h3>
           <p>{v.description}</p>
         </div>
+      )}
+      {v.source && (
+        <p>
+          Imported from {v.source.repo}/{v.source.path} · SHA-256{" "}
+          {v.source.digest}
+        </p>
       )}
       {v.changelog && (
         <div>
@@ -543,6 +550,14 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
           version. Rotate any exposed credentials.
         </p>
       )}
+      {current &&
+        [v.evaluation, v.scan].includes("failed") &&
+        w.capabilities.evaluation &&
+        (s.owner_id === w.user.id || canReview(w.user, s)) && (
+          <a className="button" href={"#edit/" + s.slug + "/" + v.id}>
+            Repair as new version
+          </a>
+        )}
       {current && v.decision !== "approved" && v.approval_blocked && (
         <p role="status">{v.approval_blocked}</p>
       )}
@@ -691,5 +706,60 @@ function Comparison({
         ),
       )}
     </div>
+  );
+}
+
+function DeleteSkill({ w, slug }: { w: Workspace; slug: string }) {
+  const [preview, set] = useState<{
+    confirmation: string;
+    version_id: string;
+    versions: number;
+  }>();
+  const [value, type] = useState("");
+  const { run, busy, feedback } = useAction();
+  const path = "/skills/" + slug + "/deletion";
+  return (
+    <details className="panel">
+      <summary>Permanent deletion</summary>
+      <button
+        disabled={busy}
+        onClick={() =>
+          run(async () => {
+            type("");
+            set(await w.request(path));
+          })
+        }
+      >
+        Preview deletion
+      </button>
+      {preview && (
+        <div className="stack">
+          <p>
+            All {preview.versions} versions and related source drafts will be
+            removed. Pending jobs will be cancelled and stored packages queued
+            for deletion. Backups and external copies may remain.
+          </p>
+          <label>
+            Type <code>{preview.confirmation}</code> to confirm
+            <input value={value} onChange={(e) => type(e.target.value)} />
+          </label>
+          <button
+            disabled={busy || value !== preview.confirmation}
+            onClick={() =>
+              run(async () => {
+                await w.request(path, {
+                  confirmation: value,
+                  version_id: preview.version_id,
+                });
+                location.hash = "discover";
+              })
+            }
+          >
+            Permanently delete all versions
+          </button>
+        </div>
+      )}
+      {feedback}
+    </details>
   );
 }
