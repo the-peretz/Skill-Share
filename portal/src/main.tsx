@@ -1,3 +1,4 @@
+import { CatalogProvider } from "./catalog-state";
 import { Guide } from "./guide";
 import { Groups } from "./groups";
 import { BookOpen } from "lucide-react";
@@ -377,31 +378,33 @@ function App() {
     expire();
   }
   return (
-    <Resource
-      key={revision}
-      load={() =>
-        Promise.all([
-          request<Group[]>("/teams"),
-          request<Group[]>("/departments"),
-          request<Workspace["capabilities"]>("/capabilities"),
-          request<User>("/me"),
-        ])
-      }
-    >
-      {([teams, departments, capabilities, user]) => (
-        <Portal
-          {...{
-            teams,
-            departments,
-            capabilities,
-            user,
-            request,
-            logout,
-            refresh: () => reset((n) => n + 1),
-          }}
-        />
-      )}
-    </Resource>
+    <CatalogProvider>
+      <Resource
+        key={revision}
+        load={() =>
+          Promise.all([
+            request<Group[]>("/teams"),
+            request<Group[]>("/departments"),
+            request<Workspace["capabilities"]>("/capabilities"),
+            request<User>("/me"),
+          ])
+        }
+      >
+        {([teams, departments, capabilities, user]) => (
+          <Portal
+            {...{
+              teams,
+              departments,
+              capabilities,
+              user,
+              request,
+              logout,
+              refresh: () => reset((n) => n + 1),
+            }}
+          />
+        )}
+      </Resource>
+    </CatalogProvider>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

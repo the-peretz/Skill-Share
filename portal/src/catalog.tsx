@@ -1,3 +1,4 @@
+import { useCatalogControls, type Mode } from "./catalog-state";
 import { Assistance } from "./connectors";
 import { useState } from "react";
 import {
@@ -18,6 +19,7 @@ import {
   filterSkills,
   fileChanges,
   canReview,
+  role,
   type Workspace,
   type Skill,
   type Inspection,
@@ -36,7 +38,7 @@ import {
 import { Editor } from "./editor";
 
 type Subscription = Skill & { install_sources?: string[] };
-type CatalogProps = { w: Workspace; mode: "discover" | "installs" | "review" };
+type CatalogProps = { w: Workspace; mode: Mode };
 function scope(w: Workspace, s: Skill) {
   return (
     [
@@ -59,10 +61,15 @@ export function Catalog({ w, mode }: CatalogProps) {
   );
 }
 function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
-  const [query, search] = useState(""),
-    [team, filter] = useState(""),
-    [status, show] = useState(""),
-    [sort, order] = useState("recent");
+  const { controls, patch, reset } = useCatalogControls(mode);
+  const { query, status } = controls;
+  const team =
+    controls.team === "global" || w.teams.some((t) => t.id === controls.team)
+      ? controls.team
+      : "";
+  const popular = skills.some((s) => s.install_count !== undefined);
+  const sort =
+    controls.sort === "popular" && !popular ? "recent" : controls.sort;
   const discover = mode === "discover",
     review = mode === "review";
   const list = filterSkills(
@@ -104,13 +111,13 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
             aria-label="Search skills"
             placeholder="Search skills by name or description"
             value={query}
-            onChange={(e) => search(e.target.value)}
+            onChange={(e) => patch({ query: e.target.value })}
           />
         </div>
         <select
           aria-label="Filter team"
           value={team}
-          onChange={(e) => filter(e.target.value)}
+          onChange={(e) => patch({ team: e.target.value })}
         >
           <option value="">All teams</option>
           <option value="global">No team</option>
@@ -120,7 +127,7 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
           <select
             aria-label="Filter status"
             value={status}
-            onChange={(e) => show(e.target.value)}
+            onChange={(e) => patch({ status: e.target.value })}
           >
             <option value="">All statuses</option>
             <option value="released">Has release</option>
@@ -133,15 +140,16 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
         <small>
           {list.length} {list.length === 1 ? "skill" : "skills"}
         </small>
+        {(filtered || sort !== "recent") && (
+          <button onClick={reset}>Clear filters</button>
+        )}
         <select
           aria-label="Sort skills"
           value={sort}
-          onChange={(e) => order(e.target.value)}
+          onChange={(e) => patch({ sort: e.target.value })}
         >
           <option value="recent">Recent first</option>
-          {skills.some((s) => s.install_count !== undefined) && (
-            <option value="popular">Most installed</option>
-          )}
+          {popular && <option value="popular">Most installed</option>}
           <option value="name">Name A–Z</option>
         </select>
       </div>
@@ -150,7 +158,13 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
           {list.map((s) => {
             const version = mode === "installs" ? s.released! : s.latest;
             return (
-              <a key={s.slug} className="card panel" href={"#skill/" + s.slug}>
+              <a
+                key={s.slug}
+                className="card panel"
+                href={
+                  "#skill/" + s.slug + (mode === "discover" ? "" : "/" + mode)
+                }
+              >
                 <div className="between">
                   <div className="row">
                     <span className="tile">
@@ -209,17 +223,7 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
                   ? "New submissions appear here for review."
                   : "Open a released skill and add it to My installs."}
           </p>
-          {filtered ? (
-            <button
-              onClick={() => {
-                search("");
-                filter("");
-                show("");
-              }}
-            >
-              Clear filters
-            </button>
-          ) : discover ? (
+          {filtered ? null : discover ? (
             <div className="row">
               <SubmitLink />
               <a className="button" href="#community">
@@ -249,6 +253,11 @@ export function SkillPage({
   source?: string;
 }) {
   const path = "/skills/" + slug;
+  const origin =
+    source === "installs" ||
+    (source === "review" && (w.user.is_admin || role(w.user) === "Manager"))
+      ? source
+      : "discover";
   return (
     <Resource load={() => w.request<Detail>(path)}>
       {(s) =>
@@ -267,7 +276,7 @@ export function SkillPage({
             {(v) => <Editor w={w} base={{ s, v }} />}
           </Resource>
         ) : (
-          <Details w={w} s={s} />
+          <Details w={w} s={s} origin={origin} />
         )
       }
     </Resource>
@@ -393,13 +402,19 @@ function Release({ w, s }: { w: Workspace; s: Skill }) {
     </section>
   );
 }
-function Details({ w, s }: { w: Workspace; s: Detail }) {
+function Details({ w, s, origin }: { w: Workspace; s: Detail; origin: Mode }) {
   const [id, select] = useState(s.latest.id);
   return (
     <>
-      <a href="#discover" className="row back">
+      <a href={"#" + origin} className="row back">
         <ArrowLeft />
-        Discover
+        {
+          {
+            discover: "Discover",
+            installs: "My installs",
+            review: "Review queue",
+          }[origin]
+        }
       </a>
       <Title title={s.name}>
         <Refresh refresh={w.refresh} />

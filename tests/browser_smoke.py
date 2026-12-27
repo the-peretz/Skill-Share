@@ -241,8 +241,63 @@ def journey(page, secret):
     button("Approve").wait_for()
     assert page.get_by_label("Version history").locator("option:checked").inner_text() == "v1.2.0 · pending"
     page.get_by_text("v1.0.0", exact=True).first.wait_for()
+    search = page.get_by_label("Search skills")
+    team = page.get_by_label("Filter team")
+    status = page.get_by_label("Filter status")
+    sort = page.get_by_label("Sort skills")
+    card = page.locator("a.card").filter(has_text="Meeting summary")
+
+    def controls(mode, query=""):
+        page.locator(f'nav a[href="#{mode}"][aria-current="page"]').wait_for()
+        card.wait_for()
+        assert search.input_value() == query
+        assert team.input_value() == ("global" if query else "")
+        assert sort.input_value() == ("name" if query else "recent")
+        if mode == "discover":
+            assert status.input_value() == ("pending" if query else "")
+        else:
+            assert not status.count()
+
+    for mode, label, query in [
+        ("discover", "Discover", "meeting"),
+        ("installs", "My installs", "summary"),
+        ("review", "Review queue", "meeting-summary"),
+    ]:
+        page.locator(f'nav a[href="#{mode}"]').click()
+        controls(mode)
+        search.fill(query)
+        team.select_option("global")
+        if mode == "discover":
+            status.select_option("pending")
+        sort.select_option("name")
+        card.click()
+        back = page.locator("main").get_by_role("link", name=label, exact=True)
+        assert back.get_attribute("href") == "#" + mode
+        back.click()
+        controls(mode, query)
+
+    page.locator('nav a[href="#discover"]').click()
+    controls("discover", "meeting")
+    card.click()
+    page.get_by_label("Version history").wait_for()
+    page.go_back()
+    controls("discover", "meeting")
+    with page.expect_response("**/api/skills"):
+        button("Refresh").click()
+    controls("discover", "meeting")
+    button("Clear filters").click()
+    controls("discover")
+    sort.select_option("name")
+    button("Clear filters").click()
+    controls("discover")
     page.locator('nav a[href="#installs"]').click()
-    page.get_by_text("Meeting summary", exact=True).wait_for()
+    controls("installs", "summary")
+    button("Sign out").click()
+    page.locator('input[name="email"]').fill("casey@example.org")
+    page.locator('input[name="password"]').fill("temporary sample password")
+    button("Sign in").click()
+    page.locator('nav a[href="#installs"]').click()
+    controls("installs")
     layout()
     page.locator('nav a[href="#guide"]').click()
     page.get_by_role("heading", name="Getting started").wait_for()
