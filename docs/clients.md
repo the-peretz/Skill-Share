@@ -68,6 +68,24 @@ Send one JSON-RPC 2.0 object as application/json. Initialize using protocol 2025
 | installs | none | Current subscriptions |
 | install, uninstall | slug | Change your subscriptions |
 
+### Optional MCP permissions
+
+The default grant includes the tools above, even for administrators. Read `skill-share://identity` for your profile and granted `scopes`, and `skill-share://catalog` for visible releases. An empty `scopes` array means only the default grant applies.
+
+For additional access, select MCP in the portal, enter the code, and check only the permissions this client needs. Changing the code clears the checkboxes. Only the signed-in portal can include `scopes` in `POST /api/device/approve`, for example `{"audience":"mcp","user_code":"EXAMPLE","scopes":["author"]}`. The device request and token exchange accept no scopes. The grant applies to this one 12-hour session. Log out and approve a fresh code to change it. Account edits revoke sessions. The audit log records the grant.
+
+| Permission | Tool | Arguments and effect |
+| --- | --- | --- |
+| Author | submit | Use the [HTTP submission fields](http.md), including files and cases. Submit the same slug with a new version and unchanged scope to revise your own skill. Save the returned `id`. Checks can send content to the configured model. |
+| Author | retry | `slug` and `version_id` retry failed checks on your latest pending version. |
+| Author | assist | `action` of `generate` or `review` sends `text` to the configured model. Available only with model support. Feedback never changes a decision. |
+| Either | status, inspect | `slug` and `version_id` (the UUID from submission) return scan, evaluation, case results, decision and release status. Inspect adds files and test cases. Authors can see their own drafts within their memberships. Reviewers can inspect all versions. |
+| Reviewer | pending | No arguments. Lists the latest pending versions, also available at `skill-share://pending`. |
+| Reviewer | review | `slug`, `version_id` and `decision` of `approved` or `rejected`. Approval can publish a release once checks pass and trigger configured integrations. |
+| Reviewer | audit | No arguments. Returns up to 500 recent installation audit events. |
+
+Only administrators may grant or use reviewer access. Author and reviewer are independent. An administrator granting only author access is subject to ordinary ownership and membership checks for author operations. Neither grant permits user administration, permanent deletion or access to portal-only HTTP endpoints. Use `tools/list` for available tools and their JSON schemas.
+
 ## Tests
 
 Run `python3 tests/distribution_files.py` then `python3 tests/distribution_smoke.py` with Docker Compose and npm on PATH. The smoke test creates a temporary client home and disposable model and database, approves a real device code via the portal API, checks authorization and integrity across transports, and tears down its Compose project.

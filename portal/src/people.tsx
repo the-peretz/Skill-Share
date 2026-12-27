@@ -1,3 +1,4 @@
+import { deviceApproval } from "./device";
 import { IdentityLink } from "./federation";
 import { useState } from "react";
 import { Check, Plus } from "lucide-react";
@@ -63,11 +64,13 @@ export function Device({ w }: Props) {
           className="panel stack"
           onSubmit={(e) => {
             e.preventDefault();
+            const approval = deviceApproval(
+              client,
+              code,
+              new FormData(e.currentTarget),
+            );
             run(async () => {
-              await w.request("/device/approve", {
-                user_code: code.trim(),
-                audience: client,
-              });
+              await w.request("/device/approve", approval);
               set(true);
             });
           }}
@@ -94,6 +97,26 @@ export function Device({ w }: Props) {
               onChange={(e) => enter(e.target.value)}
             />
           </label>
+          {client === "mcp" && (
+            <fieldset className="stack" disabled={busy} key={code}>
+              <legend>Optional permissions for this 12-hour session</legend>
+              <label className="row">
+                <input type="checkbox" name="scope" value="author" />
+                Author · Submit or revise my skills, inspect my drafts and
+                results, retry checks and send text to the configured AI model
+                for drafting or feedback. Submissions can trigger model
+                evaluations.
+              </label>
+              {w.user.is_admin && (
+                <label className="row">
+                  <input type="checkbox" name="scope" value="reviewer" />
+                  Reviewer · Inspect all submissions, read the audit log and
+                  approve or reject pending versions. Approval can publish a
+                  release and trigger configured integrations.
+                </label>
+              )}
+            </fieldset>
+          )}
           <label className="row" key={client + code}>
             <input required type="checkbox" />I started this{" "}
             {client.toUpperCase()} login and verified the code on my device.

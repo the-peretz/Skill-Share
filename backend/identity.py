@@ -71,6 +71,7 @@ class Device(Input):
 
 class Approval(Device):
     user_code: Secret
+    scopes: set[Literal["author", "reviewer"]] = set()
 
 
 class Exchange(Device):
@@ -111,12 +112,13 @@ async def user_by_id(conn, uid):
     return dict(result.mappings().one())
 
 
-async def new_session(conn, uid, audience="portal"):
+async def new_session(conn, uid, audience="portal", scopes=()):
     token = secrets.token_urlsafe()
     await query(conn, "DELETE FROM sessions WHERE expires <= now()")
     await query(conn, """
-        INSERT INTO sessions VALUES (:digest, :uid, :audience, now() + interval '12 hours')
-    """, digest=digest(token), uid=uid, audience=audience)
+        INSERT INTO sessions (digest, user_id, audience, expires, mcp_scopes)
+        VALUES (:digest, :uid, :audience, now() + interval '12 hours', :scopes)
+    """, digest=digest(token), uid=uid, audience=audience, scopes=list(scopes))
     return {"token": token, "user": await user_by_id(conn, uid)}
 
 
@@ -125,7 +127,7 @@ async def authenticated(request: Request):
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "Bearer token required")
     async with engine.connect() as conn:
-        result = await query(conn, USER_QUERY.replace("SELECT u.id", "SELECT s.audience, u.id") + """
+        result = await query(conn, USER_QUERY.replace("SELECT u.id", "SELECT s.audience, s.mcp_scopes, u.id") + """
             JOIN sessions s ON s.user_id = u.id
             WHERE s.digest = :digest AND u.active AND s.expires > now()
         """, digest=digest(token))
@@ -133,6 +135,8 @@ async def authenticated(request: Request):
     if not row:
         raise HTTPException(401, "Session unavailable")
     user = dict(row)
+    if user["audience"] != "mcp":
+        del user["mcp_scopes"]
     return user.pop("audience"), user, digest(token)
 
 
@@ -374,6 +378,11 @@ async def approve(body: Approval, session=Depends(authenticated)):
     audience, user, token_digest = session
     if audience != "portal":
         raise HTTPException(403, "Portal session required")
+    if body.scopes and body.audience != "mcp":
+        raise HTTPException(403, "MCP permissions require an MCP device")
+    if "reviewer" in body.scopes:
+        await admin(user)
+    scopes = sorted(body.scopes)
     await limit("approve:" + user["id"], 10)
     async with engine.begin() as conn:
         # Account edits lock the user before revoking sessions and devices.
@@ -381,13 +390,13 @@ async def approve(body: Approval, session=Depends(authenticated)):
         await query(conn, "SELECT id FROM users WHERE id = :uid FOR UPDATE", uid=user["id"])
         await lock_portal_session(conn, user["id"], token_digest)
         result = await query(conn, """
-            UPDATE devices SET user_id = :uid
+            UPDATE devices SET user_id = :uid, mcp_scopes = :scopes
             WHERE code_digest = :code AND audience = :audience
                 AND user_id IS NULL AND expires > now() RETURNING digest
-        """, code=digest(body.user_code.upper()), audience=body.audience, uid=user["id"])
+        """, scopes=scopes, code=digest(body.user_code.upper()), audience=body.audience, uid=user["id"])
         if not result.first():
             raise HTTPException(403, "Invalid or expired device code")
-        await audit(conn, user["id"], "device.approve", body.audience)
+        await audit(conn, user["id"], "device.approve", " ".join([body.audience, *scopes]))
     return {"ok": True}
 
 
@@ -395,7 +404,7 @@ async def approve(body: Approval, session=Depends(authenticated)):
 async def exchange(body: Exchange):
     async with engine.begin() as conn:
         result = await query(conn, """
-            SELECT user_id FROM devices
+            SELECT user_id, mcp_scopes FROM devices
             WHERE digest = :digest AND audience = :audience AND expires > now()
         """, digest=digest(body.device_code), audience=body.audience)
         device = result.first()
@@ -410,7 +419,7 @@ async def exchange(body: Exchange):
         """, digest=digest(body.device_code))).first():
             raise HTTPException(403, "Device unavailable")
         await audit(conn, device.user_id, "device.exchange", body.audience)
-        return await new_session(conn, device.user_id, body.audience)
+        return await new_session(conn, device.user_id, body.audience, device.mcp_scopes)
 
 
 if __name__ == "__main__":

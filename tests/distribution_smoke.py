@@ -57,9 +57,9 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     call("/api/users", admin, dict(name="Other", **login))
     other = call("/api/login", body=login)["token"]
 
-    def device(user):
+    def device(user, **permissions):
         code = call("/api/device", body=dict(audience="mcp"))
-        call("/api/device/approve", user, dict(user_code=code["user_code"], audience="mcp"))
+        call("/api/device/approve", user, dict(user_code=code["user_code"], audience="mcp", **permissions))
         return call("/api/device/token", body=dict(device_code=code["device_code"], audience="mcp"))["token"]
 
     mcp = device(admin)
@@ -172,7 +172,8 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert rpc("initialize", {"protocolVersion": "2025-06-18"})["capabilities"]["tools"] == {}
     call("/mcp", mcp, dict(jsonrpc="2.0", method="notifications/initialized"), 202)
     assert rpc("tools/list")["tools"] and rpc("resources/list")["resources"]
-    assert not rpc("resources/list", token=blocked)["resources"]
+    assert {r["uri"] for r in rpc("resources/list", token=blocked)["resources"]} == {
+        "skill-share://identity", "skill-share://catalog"}
 
     def tool(name, **arguments):
         result = rpc("tools/call", dict(name=name, arguments=arguments))
@@ -194,11 +195,81 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert tool("uninstall", **slug)["ok"]
     uri = rpc("resources/list")["resources"][0]["uri"]
     assert json.loads(rpc("resources/read", {"uri": uri})["contents"][0]["text"])["files"] == files
+    scoped_workflows(call, rpc, device, admin, other, mcp, files)
     cli("logout")
     assert not config.exists()
     call(reg, bearer, status=401)
     call("/api/logout", mcp, {})
     call("/mcp", mcp, {}, 401)
+
+
+def scoped_workflows(call, rpc, device, admin, other, default, files):
+    def names(token):
+        return {t["name"] for t in rpc("tools/list", token=token)["tools"]}
+
+    def invoke(token, name, /, **arguments):
+        result = rpc("tools/call", dict(name=name, arguments=arguments), token)
+        assert not result.get("isError"), result
+        return json.loads(result["content"][0]["text"])
+
+    def denied(token, name, /, **arguments):
+        assert rpc("tools/call", dict(name=name, arguments=arguments), token)["isError"]
+
+    def read(token, key):
+        response = rpc("resources/read", {"uri": "skill-share://" + key}, token)
+        return json.loads(response["contents"][0]["text"])
+
+    for audience, user, scopes, status in (("cli", admin, ["author"], 403),
+                                            ("mcp", other, ["reviewer"], 403),
+                                            ("mcp", admin, ["admin"], 422)):
+        code = call("/api/device", body=dict(audience=audience))
+        call("/api/device/approve", user, dict(user_code=code["user_code"], audience=audience,
+                                               scopes=scopes), status)
+    author = device(other, scopes=["author"])
+    reviewer = device(admin, scopes=["reviewer"])
+    assert read(default, "identity")["scopes"] == []
+    assert read(author, "identity")["scopes"] == ["author"]
+    assert read(author, "catalog") == []
+    assert "submit" in names(author) and "review" not in names(author)
+    assert "review" in names(reviewer) and "submit" not in names(reviewer)
+    assert not names(default).intersection({"submit", "audit", "review", "inspect"})
+    call("/api/audit", reviewer, status=403)
+    call("/api/skills", author, {}, 403)
+    for token in (default, author):
+        denied(token, "audit")
+        denied(token, "pending")
+        request = dict(jsonrpc="2.0", id=1, method="resources/read", params={"uri": "skill-share://pending"})
+        assert call("/mcp", token, request)["error"]["code"] == -32002
+
+    body = dict(slug="draft", name="Draft", description="Example", version="1.0.0", files=files,
+                cases=[dict(input="Mira", contains=["missing"])])
+    denied(default, "submit", **body)
+    denied(reviewer, "submit", **body)
+    denied(author, "submit", **dict(body, files={"../SKILL.md": "bad"}))
+    for action in ("generate", "review"):
+        assert invoke(author, "assist", action=action, text="Mira")["output"].startswith("Mira")
+    first = invoke(author, "submit", **body)
+    ref = dict(slug="draft", version_id=first["id"])
+    assert invoke(author, "inspect", **ref)["files"] == files
+    assert invoke(reviewer, "inspect", **ref)["files"] == files
+    denied(device(admin, scopes=["author"]), "inspect", **ref)
+    assert any(s["slug"] == "draft" for s in read(reviewer, "pending"))
+    assert any(s["slug"] == "draft" for s in invoke(reviewer, "pending"))
+    deadline = time.monotonic() + 25
+    while invoke(author, "status", **ref)["evaluation"] != "failed":
+        assert time.monotonic() < deadline
+        time.sleep(.3)
+    assert invoke(author, "status", **ref)["case_results"] == [False]
+    assert invoke(author, "retry", **ref)["evaluation"] == "pending"
+    denied(author, "review", decision="approved", **ref)
+    assert invoke(reviewer, "review", decision="rejected", **ref)["status"] == "rejected"
+    second = invoke(author, "submit", **dict(body, version="1.0.1"))
+    assert invoke(reviewer, "review", slug="draft", version_id=second["id"],
+                  decision="approved")["decision"] == "approved"
+    assert any(e["action"] == "skill.rejected" and e["detail"] == first["id"]
+               for e in invoke(reviewer, "audit"))
+    call("/api/logout", reviewer, {})
+    call("/mcp", reviewer, {}, 401)
 
 
 if __name__ == "__main__":
