@@ -1,0 +1,276 @@
+"""A standard-library client for a single Skill-Share deployment."""
+import argparse
+import hashlib
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+import webbrowser
+from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
+
+HOME = Path.home() / ".skill-share"
+CONFIG = HOME / "session.json"
+SKILLS = Path.home() / ".agents" / "skills"
+VERSION = "0.1.0"
+
+
+def origin(address):
+    url = urlsplit(address)
+    if (url.scheme != "https" and not (url.scheme == "http" and url.hostname in
+                                       ("localhost", "127.0.0.1", "::1"))):
+        raise ValueError("Use HTTPS or loopback HTTP")
+    if (not url.hostname or url.username is not None or url.path not in ("", "/")
+            or url.query or url.fragment or re.search(r"[\\\s\x00-\x1f?#]", address) or url.port == 0):
+        raise ValueError("Expected a deployment origin without credentials, path or query")
+    return address.rstrip("/")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class Client:
+    def __init__(self, address, token=None):
+        self.address = origin(address)
+        self.token = token
+        self.http = build_opener(NoRedirect())
+
+    def request(self, path, method="GET", body=None, binary=False):
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        data = json.dumps(body).encode() if body is not None else None
+        req = Request(self.address + "/api/" + path, data, headers, method=method)
+        limit = 2**21 if binary else 2**24
+        with self.http.open(req, timeout=15) as response:
+            raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("Response too large")
+        return raw if binary else json.loads(raw)
+
+
+def save(path, value):
+    with tempfile.NamedTemporaryFile(dir=HOME, mode="w", delete=False) as out:
+        try:
+            json.dump(value, out)
+            out.flush()
+            os.replace(out.name, path)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+
+
+def login(client, no_browser):
+    code = client.request("device", "POST", {"audience": "cli"})
+    url = client.address + "/#device"
+    print(f"Open {url} and approve CLI code {code['user_code']}", flush=True)
+    deadline = time.monotonic() + min(300, code["expires_in"])
+    if not no_browser:
+        webbrowser.open(url)
+    while time.monotonic() + 3 < deadline:
+        time.sleep(3)
+        try:
+            result = client.request("device/token", "POST",
+                                    {"audience": "cli", "device_code": code["device_code"]})
+        except HTTPError as error:
+            if error.code == 428:
+                continue
+            raise
+        save(CONFIG, {"origin": client.address, "token": result["token"], "user": result["user"]["id"]})
+        return {"signed_in": result["user"]["email"]}
+    raise ValueError("Approval expired")
+
+
+def slug_name(value):
+    if (len(value) > 64 or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value)
+            or re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", value)):
+        raise ValueError("Invalid skill slug")
+    return value
+
+
+def unpack(dest, hashes, raw):
+    if not isinstance(hashes, dict) or "SKILL.md" not in hashes or not 1 <= len(hashes) <= 64:
+        raise ValueError("Invalid manifest")
+    total = 0
+    seen = {}
+    with ZipFile(BytesIO(raw)) as archive:
+        if len(archive.filelist) != len(hashes) or set(archive.namelist()) != hashes.keys():
+            raise ValueError("Manifest mismatch")
+        for item in archive.infolist():
+            path = item.filename
+            parts = path.split("/")
+            total += item.file_size
+            if (path != item.orig_filename or len(path) > 200 or len(parts) > 8
+                    or item.file_size > 262144 or total > 1048576
+                    or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                    or (item.external_attr >> 16) & 0o170000 not in (0, 0o100000)):
+                raise ValueError("Unsafe archive entry")
+            for index, part in enumerate(parts, 1):
+                if (not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,79}", part)
+                        or part.endswith(".") or re.match(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", part)):
+                    raise ValueError("Unsafe path")
+                prefix = "/".join(parts[:index])
+                entry = (prefix, index == len(parts))
+                if seen.setdefault(prefix.lower(), entry) != entry:
+                    raise ValueError("Path collision")
+            data = archive.read(item)
+            if hashlib.sha256(data).hexdigest() != hashes[path]:
+                raise ValueError("Digest mismatch")
+            target = dest / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as out:
+                out.write(data)
+
+
+def unchanged(directory, hashes):
+    """Check every entry, including untracked empty directories and links."""
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    found = set()
+    pending = [directory]
+    while pending:
+        for child in pending.pop().iterdir():
+            name = child.relative_to(directory).as_posix()
+            if child.is_symlink():
+                return False
+            if child.is_dir() and any(p.startswith(name + "/") for p in hashes):
+                pending.append(child)
+            elif name in hashes and child.is_file() and child.stat().st_size <= 262144:
+                if hashlib.sha256(child.read_bytes()).hexdigest() != hashes[name]:
+                    return False
+                found.add(name)
+            else:
+                return False
+    return found == hashes.keys()
+
+
+def update(client, user, slug, action):
+    slug_name(slug)
+    SKILLS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if SKILLS.is_symlink() or SKILLS.parent.is_symlink():
+        raise ValueError("Refusing symlinked install root")
+    target = SKILLS / slug
+    receipt = HOME / (slug + ".receipt.json")
+    old = json.loads(receipt.read_text()) if receipt.exists() else {}
+    if old and (old["origin"], old["user"]) != (client.address, user):
+        raise ValueError("Installation belongs to another account or deployment")
+    exists = target.exists() or target.is_symlink()
+    if exists and (not old or not unchanged(target, old["files"])):
+        raise ValueError(f"Refusing to replace modified or unmanaged directory {target}")
+
+    with tempfile.TemporaryDirectory(dir=SKILLS.parent) as temp:
+        stage = Path(temp) / "release"
+        if action != "uninstall":
+            path = "registry/" + slug + "/manifest"
+            meta = client.request(path)
+            if meta["slug"] != slug:
+                raise ValueError("Wrong skill")
+            stage.mkdir()
+            unpack(stage, meta["files"], client.request(f"skills/{slug}/download", binary=True))
+            if meta != client.request(path):
+                raise ValueError("Release changed during download")
+        if action != "sync":
+            client.request("installs/" + slug, "DELETE" if action == "uninstall" else "PUT")
+        # Retain the original outside the temporary directory until the receipt commits.
+        backup = None
+        if exists:
+            backup = Path(tempfile.mkdtemp(dir=SKILLS.parent, prefix=".skill-share-backup-"))
+            target.rename(backup / slug)
+        moved = False
+        try:
+            if backup and not unchanged(backup / slug, old["files"]):
+                raise ValueError(f"Files changed while updating {slug}")
+            if action == "uninstall":
+                receipt.unlink(missing_ok=True)
+            else:
+                stage.rename(target)
+                moved = True
+                save(receipt, dict(meta, origin=client.address, user=user))
+        except BaseException:
+            if moved:
+                target.rename(stage)
+            if backup:
+                (backup / slug).rename(target)
+                backup.rmdir()
+            raise
+        if backup:
+            shutil.rmtree(backup)
+    return {"slug": slug, "action": action, "path": str(target)}
+
+
+def run(args):
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    if HOME.is_symlink() or HOME.stat().st_mode & 0o077:
+        raise ValueError(f"Use a private directory (mode 0700) at {HOME}")
+    command = args.command
+    if command == "login":
+        if not args.origin:
+            raise ValueError("Specify --origin or SKILL_SHARE_ORIGIN")
+        return login(Client(args.origin), args.no_browser)
+    if CONFIG.is_symlink() or not CONFIG.is_file() or CONFIG.stat().st_mode & 0o077:
+        raise ValueError("No private session. Run skill-share login")
+    session = json.loads(CONFIG.read_text())
+    client = Client(session["origin"], session["token"])
+    if args.origin and client.address != origin(args.origin):
+        raise ValueError("Session belongs to another origin")
+    if command == "logout":
+        try:
+            client.request("logout", "POST")
+        except HTTPError as error:
+            if error.code != 401:
+                raise
+        finally:
+            CONFIG.unlink(missing_ok=True)
+        return {"signed_out": True}
+    if command in ("whoami", "status", "doctor"):
+        user = client.request("me")
+        if command == "whoami":
+            return user
+        return {"ok": True, "origin": client.address, "email": user["email"],
+                "subscriptions": len(client.request("installs")), "directory": str(SKILLS)}
+    if command in ("list", "search"):
+        term = getattr(args, "query", "").casefold()
+        return [{k: s[k] for k in ("slug", "name", "description")} for s in client.request("registry")
+                if any(term in s[k].casefold() for k in ("slug", "name", "description"))]
+    if command == "sync":
+        return [update(client, session["user"], skill["slug"], command)
+                for skill in client.request("installs")]
+    if command in ("install", "uninstall"):
+        return update(client, session["user"], args.slug, command)
+    skill = client.request("skills/" + slug_name(args.slug))
+    return skill if command == "info" else skill["versions"]
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="skill-share")
+    parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    parser.add_argument("--origin", default=os.getenv("SKILL_SHARE_ORIGIN"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    login_parser = commands.add_parser("login")
+    login_parser.add_argument("--no-browser", action="store_true")
+    login_parser.add_argument("--origin", default=argparse.SUPPRESS)
+    for name in ("logout", "status", "whoami", "list", "sync"):
+        commands.add_parser(name)
+    commands.add_parser("doctor").add_argument("--json", action="store_true")
+    commands.add_parser("search").add_argument("query")
+    for name in ("info", "versions", "install", "uninstall"):
+        commands.add_parser(name).add_argument("slug")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(run(args), indent=2))
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError) as error:
+        result = {"ok": False, "error": str(error)}
+        print(json.dumps(result), file=sys.stdout if getattr(args, "json", False) else sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

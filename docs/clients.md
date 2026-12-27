@@ -1,0 +1,73 @@
+# Using released skills
+
+Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install ./cli
+skill-share --version
+skill-share login --origin http://127.0.0.1:3000
+skill-share status
+skill-share whoami
+skill-share doctor --json
+skill-share list
+skill-share search meeting
+skill-share info meeting-summary
+skill-share versions meeting-summary
+skill-share install meeting-summary
+skill-share sync
+skill-share uninstall meeting-summary
+skill-share logout
+```
+
+Use a slug returned by your deployment. Login opens `/#device`. Sign in, verify the CLI audience, enter the displayed code and confirm. Use `login --no-browser` to open the URL yourself. The code expires in five minutes. The CLI saves one 12-hour session in `~/.skill-share/session.json` with mode 0600. The parent directory must be 0700. Set `SKILL_SHARE_ORIGIN` as an alternative to `--origin`. After login, the saved origin applies and conflicting origins are rejected. Logout revokes the session and removes the local token. If disconnected, logout clears the local token and reports the network error. Remote expiry or administrator revocation still applies. Log out before switching accounts.
+
+Commands print JSON except version, help and the login prompt. Doctor checks the private session, authenticated identity and subscription endpoint. Failures return a nonzero status. It reports the destination without changing it.
+
+## Local files and subscriptions
+
+Install subscribes your account and places the release under `~/.agents/skills/<slug>/`. Review content before letting an agent use it. Extraction uses a private staging directory, validates the entry set and SHA-256 digests against the deployment manifest and checks the manifest again before committing. Limits are 64 files, 256 KiB per file, 1 MiB total uncompressed and 2 MiB downloaded. The deployment is the trust anchor. It supplies both metadata and bytes.
+
+Each receipt under `~/.skill-share/` records the origin, account and last installed hashes. Sync downloads all visible subscriptions, including those added via the portal or MCP. Sync stops on the first error. A modified or unmanaged directory, extra file, link or mismatched account blocks replacement and removal. Move your work to a separate directory before retrying. Avoid concurrent edits and CLI runs. A local I/O failure after a server update can leave the subscription changed. Retry the operation once the issue is resolved. Inspect any interrupted backup in `~/.agents/.skill-share-backup-*/` before removing it. The CLI rejects Windows device names and symlinked install roots.
+
+Sync never prunes files after lost access or a remote unsubscribe. Run `skill-share uninstall <slug>` to remove a managed copy and unsubscribe. The portal and MCP only update server state.
+
+- `GET /api/installs` returns the current user's visible subscribed releases as a skill array.
+- `PUT /api/installs/{slug}` requires a visible release. `DELETE /api/installs/{slug}` works even after access changes. Both operations are idempotent and return `{"ok":true}`.
+- Catalog `install_count` counts distinct subscribed accounts. Access changes can hide a subscription without deleting it.
+
+## Registry
+
+Use a portal or CLI bearer. `GET /api/registry` lists visible releases. `GET /api/registry/{slug}/manifest` matches the [HTTP download manifest](http.md). The read-only npm subset exposes latest metadata at `GET /api/registry/{slug}` with a SHA-512 integrity value and a versioned tarball at `GET /api/registry/{slug}/-/{slug}-{version}.tgz`. The archive contains a generated package.json, manifest.json and the original files in skill/. No publishing or npm search API is available. For TLS termination set `PUBLIC_ORIGIN=https://skills.example.org` in the Compose environment and recreate the API. Use a bare HTTPS origin or loopback HTTP origin. The API rejects invalid values on startup. If unset, the request scheme and Host determine tarball URLs. Verify tarball URLs before configuring npm.
+
+For a local deployment use a temporary private npm configuration, substitute your deployment host and port, and supply a CLI bearer through the environment. Keep credentials out of source control and shell history. Request the package from a clean directory with `npm pack meeting-summary@latest --ignore-scripts`. Treat the cache and downloaded files as private.
+
+```ini
+registry=http://127.0.0.1:3000/api/registry/
+//127.0.0.1:3000/api/registry/:_authToken=${SKILL_SHARE_TOKEN}
+```
+
+## MCP
+
+A native client must complete the [device exchange](identity.md) with audience `mcp` and send the resulting bearer on every `POST /mcp` request. Use the same origin and `/#device` approval page. Revoke the bearer with `POST /api/logout`. Browser Origin headers are rejected. This implementation uses stateless Streamable HTTP with JSON responses, no server event stream, and no OAuth discovery. Clients requiring automatic OAuth need an adapter for the device exchange.
+
+Send one JSON-RPC 2.0 object as application/json. Initialize using protocol 2025-06-18 or 2025-03-26, then send notifications/initialized. Notifications return HTTP 202. Use ping, tools/list, tools/call, resources/list, resources/templates/list and resources/read. Each `skill://<slug>` resource returns JSON containing the manifest and files. Tool text contains JSON on success. Check `isError` for execution failures.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"meeting"}}}
+```
+
+| Tool | Required string arguments | Result |
+| --- | --- | --- |
+| search | query | Matching released skills |
+| details, versions | slug | Metadata or history |
+| files | slug | Current manifest and files |
+| diff | slug, before, after | Changed paths with old and new text, using version numbers |
+| teams, memberships | none | Accessible teams or personal team and department IDs |
+| installs | none | Current subscriptions |
+| install, uninstall | slug | Change your subscriptions |
+
+## Tests
+
+Run `python3 tests/distribution_files.py` then `python3 tests/distribution_smoke.py` with Docker Compose and npm on PATH. The smoke test creates a temporary client home and disposable model and database, approves a real device code via the portal API, checks authorization and integrity across transports, and tears down its Compose project.

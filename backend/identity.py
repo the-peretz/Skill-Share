@@ -139,7 +139,11 @@ async def authenticated(request: Request):
 async def current_user(request: Request, session=Depends(authenticated)):
     audience, user, _ = session
     route = request.scope["route"].path
-    if audience == "portal" or (
+    personal = (
+        (route == "/api/installs" and request.method == "GET")
+        or (route == "/api/installs/{slug}" and request.method in {"PUT", "DELETE"})
+    )
+    if audience == "portal" or (audience == "cli" and personal) or (
         audience == "cli" and request.method == "GET"
         and (route in ("/api/me", "/api/skills", "/api/registry")
              or route.startswith(("/api/skills/", "/api/registry/")))

@@ -23,6 +23,7 @@ services:
   api:
     networks: [default, checks]
     environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}

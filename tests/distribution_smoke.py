@@ -1,0 +1,214 @@
+"""End-to-end device client, registry and MCP checks on an isolated installation."""
+import base64
+import hashlib
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import selectors
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.request import Request
+
+from runtime_smoke import PROJECT, ROOT, HTTP, check_ready, compose, shutdown
+
+fixture = ("-f", "tests/fixture.yaml")
+
+
+def exercise(home):
+    origin = "http://" + check_ready()
+    compose("exec", "-T", "api", "python", "-c", """
+from distribution import public_origin
+assert public_origin("https://example.org:9443/") == "https://example.org:9443"
+for invalid in ("https://u:p@example.org", "http://example.org", "https://example.org/foo"):
+    try:
+        public_origin(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid PUBLIC_ORIGIN accepted")
+""")
+
+    def call(path, token=None, body=None, status=200, method=None, **headers):
+        req = Request(origin + path, json.dumps(body).encode() if body is not None else None,
+                      {"Content-Type": "application/json", "Authorization": f"Bearer {token}", **headers},
+                      method=method)
+        try:
+            response = HTTP.open(req, timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            assert response.status == status, (path, response.status, status)
+            if status == 202:
+                return
+            return response.read() if status == 200 and path.endswith(".tgz") else json.load(response)
+
+    token = compose("exec", "-T", "api", "python", "-m", "identity")
+    admin = call("/api/setup", body=dict(name="Admin", email="admin@example.org",
+                                         password="sample password", token=token))["token"]
+    assert call("/api/installs", admin) == []
+    team = call("/api/teams", admin, {"name": "Design"})["id"]
+    login = dict(email="other@example.org", password="sample password")
+    call("/api/users", admin, dict(name="Other", **login))
+    other = call("/api/login", body=login)["token"]
+
+    def device(user):
+        code = call("/api/device", body=dict(audience="mcp"))
+        call("/api/device/approve", user, dict(user_code=code["user_code"], audience="mcp"))
+        return call("/api/device/token", body=dict(device_code=code["device_code"], audience="mcp"))["token"]
+
+    mcp = device(admin)
+    blocked = device(other)
+    example = ROOT / "examples/meeting-summary"
+    files = {"SKILL.md": (example / "SKILL.md").read_text(), "notes/data": "hello"}
+
+    def submit(version, approve=True):
+        body = dict(slug="summary", name="Summary", description="Notes", version=version,
+                    team_id=team, files=files, cases=json.loads((example / "cases.json").read_text()))
+        result = call("/api/skills", admin, body)
+        path = "/api/skills/summary/versions/" + result["id"]
+        if approve:
+            call(path + "/review", admin, {"decision": "approved"})
+            deadline = time.monotonic() + 25
+            while call(path, admin)["status"] != "released":
+                assert time.monotonic() < deadline
+                time.sleep(.3)
+
+    call("/api/skills", admin, dict(slug="con", name="Reserved", description="Notes",
+         version="1.0.0", files=files, cases=json.loads((example / "cases.json").read_text())), 422)
+    submit("1.0.0")
+    reg = "/api/registry/summary"
+    call(reg, other, status=404)
+    call("/api/installs/summary", other, status=404, method="PUT")
+    call(reg, mcp, status=403)
+    cmd = [sys.executable, str(ROOT / "cli/skill_share.py")]
+    env = {**os.environ, "HOME": str(home), "SKILL_SHARE_ORIGIN": origin}
+
+    def cli(*args, success=True):
+        run = subprocess.run([*cmd, *args], env=env, capture_output=True, text=True, timeout=15)
+        assert (run.returncode == 0) == success, (args, run.stderr)
+        return run.stdout
+
+    with subprocess.Popen([*cmd, "login", "--no-browser"], env=env, text=True,
+                          stdout=subprocess.PIPE) as process, selectors.DefaultSelector() as selector:
+        try:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            assert selector.select(5)
+            line = process.stdout.readline()
+            assert origin + "/#device" in line
+            call("/api/device/approve", admin, dict(audience="cli", user_code=line.split()[-1]))
+            assert process.wait(timeout=10) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    config = home / ".skill-share/session.json"
+    assert config.stat().st_mode & 0o777 == 0o600
+    bearer = json.loads(config.read_text())["token"]
+    call("/api/skills", bearer, {}, 403)
+    call("/mcp", bearer, {}, 403)
+    assert json.loads(cli("doctor", "--json"))["ok"]
+    assert "admin@example.org" in cli("whoami")
+    assert origin in cli("status")
+    cli("--origin", "http://localhost:1", "status", success=False)
+    assert "summary" in cli("list") and "summary" in cli("search", "Notes")
+    cli("install", "summary")
+    target = home / ".agents/skills/summary/notes/data"
+    assert target.read_text() == "hello"
+    assert call("/api/installs", admin)[0]["install_count"] == 1
+    assert not call("/api/installs", other)
+    files["notes/data"] = "new"
+    submit("1.0.1")
+    submit("1.0.2", False)
+    assert "1.0.2" not in cli("info", "summary") + cli("versions", "summary")
+    target.write_text("mine")
+    cli("sync", success=False)
+    cli("uninstall", "summary", success=False)
+    assert target.read_text() == "mine"
+    target.write_text("hello")
+    link = target.parent / "unexpected"
+    link.symlink_to(config)
+    cli("sync", success=False)
+    assert link.is_symlink()
+    link.unlink()
+    cli("sync")
+    assert target.read_text() == "new"
+    cli("uninstall", "summary")
+    assert not target.exists() and call("/api/installs", admin) == []
+    manifest = call(reg + "/manifest", bearer)
+    assert call("/api/skills/summary/manifest", admin) == manifest
+    pack = call(reg, bearer)
+    assert pack["dist-tags"]["latest"] == "1.0.1"
+    dist = pack["versions"]["1.0.1"]["dist"]
+    assert dist["tarball"].startswith(origin + reg + "/-/")
+    path = dist["tarball"][len(origin):]
+    call(path, other, status=404)
+    blob = call(path, bearer)
+    assert dist["integrity"] == "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode()
+    with tarfile.open(fileobj=BytesIO(blob)) as archive:
+        for name, content in files.items():
+            assert archive.extractfile("package/skill/" + name).read().decode() == content
+
+    # Allow the npm client to fetch only from this disposable registry.
+    npmrc = home / ".npmrc"
+    npmrc.touch(mode=0o600)
+    npmrc.write_text(f"registry={origin}/api/registry/\n{origin[5:]}/api/registry/:_authToken={bearer}\n")
+    subprocess.run(["npm", "pack", "summary@latest", "--ignore-scripts", "--fetch-retries=0",
+                    "--no-update-notifier", "--cache", str(home / "cache")],
+                   cwd=home, env={"PATH": os.environ["PATH"], "HOME": str(home)},
+                   timeout=15, check=True)
+    assert (home / "summary-1.0.1.tgz").read_bytes() == blob
+
+    def rpc(method, params=None, token=mcp):
+        result = call("/mcp", token, dict(jsonrpc="2.0", method=method, id=1, params=params or {}))
+        return result["result"]
+
+    call("/mcp", mcp, {}, 403, Origin="https://example.org")
+    assert rpc("initialize", {"protocolVersion": "2025-06-18"})["capabilities"]["tools"] == {}
+    call("/mcp", mcp, dict(jsonrpc="2.0", method="notifications/initialized"), 202)
+    assert rpc("tools/list")["tools"] and rpc("resources/list")["resources"]
+    assert not rpc("resources/list", token=blocked)["resources"]
+
+    def tool(name, **arguments):
+        result = rpc("tools/call", dict(name=name, arguments=arguments))
+        return json.loads(result["content"][0]["text"])
+
+    slug = dict(slug="summary")
+    for name in ("details", "files", "install"):
+        assert rpc("tools/call", dict(name=name, arguments=slug), blocked)["isError"]
+    invalid = dict(jsonrpc="2.0", id=17, method="tools/call", params={"name": "install"})
+    assert call("/mcp", mcp, invalid)["error"]["code"] == -32602
+    assert tool("search", query="notes")[0]["slug"] == "summary"
+    assert tool("details", **slug)["latest"]["version"] == "1.0.1"
+    assert len(tool("versions", **slug)) == 2
+    assert tool("diff", **slug, before="1.0.0", after="1.0.1")["notes/data"] == {
+        "old": "hello", "new": "new"}
+    assert tool("files", **slug)["manifest"] == manifest
+    assert tool("teams") and "team_ids" in tool("memberships")
+    assert tool("install", **slug)["ok"] and tool("installs")
+    assert tool("uninstall", **slug)["ok"]
+    uri = rpc("resources/list")["resources"][0]["uri"]
+    assert json.loads(rpc("resources/read", {"uri": uri})["contents"][0]["text"])["files"] == files
+    cli("logout")
+    assert not config.exists()
+    call(reg, bearer, status=401)
+    call("/api/logout", mcp, {})
+    call("/mcp", mcp, {}, 401)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, shutdown)
+    os.environ.update(MODEL_API_KEY="", PUBLIC_ORIGIN="")
+    print(f"Testing {PROJECT}", flush=True)
+    try:
+        compose(*fixture, "up", "--build", "--wait", "--wait-timeout", "60", "model", "api", timeout=300)
+        with tempfile.TemporaryDirectory() as directory:
+            exercise(Path(directory))
+    finally:
+        compose(*fixture, "down", "--volumes", "--rmi", "local", timeout=60)
+    print("Distribution smoke test passed")

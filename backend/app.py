@@ -15,6 +15,8 @@ from database import engine
 import identity
 import checks
 import marketplace
+import distribution
+import mcp_server
 import worker
 
 
@@ -45,6 +47,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.include_router(identity.router)
 app.include_router(marketplace.router)
+app.include_router(distribution.router)
+app.include_router(mcp_server.router)
 
 
 @app.exception_handler(RequestValidationError)

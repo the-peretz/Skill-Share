@@ -39,6 +39,8 @@ class Submission(identity.Input):
 
     @model_validator(mode="after")
     def validate_package(self):
+        if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", self.slug):
+            raise ValueError("Reserved skill slug")
         if not self.files.get("SKILL.md", "").strip():
             raise ValueError("Provide SKILL.md")
         total = 0
@@ -88,6 +90,7 @@ async def catalog(user, released_only=False, slug=None):
     async with engine.connect() as conn:
         rows = await query(conn, """
             SELECT s.slug, s.owner_id::text, s.team_id::text, s.department_id::text,
+                   (SELECT count(*) FROM installs i WHERE i.slug=s.slug) AS install_count,
                    v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason, v.case_results,
                    v.decision, v.status, v.created_at
             FROM skills s JOIN skill_versions v ON v.slug=s.slug
@@ -105,7 +108,7 @@ async def catalog(user, released_only=False, slug=None):
         version = version_info(row)
         if key not in skills:
             skills[key] = {field: row[field] for field in (
-                "slug", "owner_id", "team_id", "department_id", "name", "description")}
+                "slug", "owner_id", "team_id", "department_id", "name", "description", "install_count")}
             skills[key].update(latest=version, released=None)
         skill = skills[key]
         if row["status"] == "released" and not skill["released"]:
