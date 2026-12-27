@@ -6,7 +6,7 @@ A self-hosted marketplace for sharing versioned AI skills inside a team. Authors
 
 ## Run locally
 
-Start with a running Docker engine and Compose v2.20 or later. The first build downloads public images and dependencies. No cloud account, external identity provider or paid AI key is required to start.
+For an existing preview installation, [back up and upgrade the database first](docs/operations.md). For a fresh install, start with a running Docker engine and Compose v2.20 or later. The first build downloads public images and dependencies. No cloud account, external identity provider or paid AI key is required to start.
 
 ```sh
 docker compose up -d --build --wait
@@ -59,7 +59,7 @@ docker compose down
 
 The database and local package volumes survive shutdown. Adding `--volumes` permanently removes them. See [backup and upgrade instructions](docs/operations.md).
 
-**Deployment boundary.** This preview targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener. The shared local socket grants the API database superuser access. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
+**Deployment boundary.** This preview targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener. PostgreSQL authenticates the API by its operating-system identity on the private socket. The local API owns its schema and has no database superuser privileges. The [external deployment](deployment/README.md) separates the runtime and migration roles. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
 
 ## Documentation
 
