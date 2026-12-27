@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import engine
 import identity
-import checks
+import gateway
 import connectors
 import marketplace
 import distribution
@@ -35,7 +35,7 @@ def migrate(connection):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    checks.configure()
+    gateway.configure()
     connectors.configure()
     federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(identity.router)
+app.include_router(gateway.router)
 app.include_router(connectors.router)
 app.include_router(federation.router)
 app.include_router(scim.router)

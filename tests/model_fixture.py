@@ -8,7 +8,17 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/v1/chat/completions"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert body["model"] == "fixture"
+        if body["model"] == "redirect":
+            self.send_response(307)
+            self.send_header("Location", "http://model:8080/v1/chat/completions")
+            self.end_headers()
+            return
+        if body["model"] in ("keyed", "rotated"):
+            if self.headers.get("Authorization") != "Bearer fixture-" + body["model"]:
+                self.send_error(403)
+                return
+        else:
+            assert body["model"] == "fixture" and "Authorization" not in self.headers
         system, user = body["messages"]
         assert system["role"] == "system" and user["role"] == "user"
         if user["content"] == "wait":

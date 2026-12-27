@@ -12,6 +12,7 @@ from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy.exc import IntegrityError
 
 import checks
+import gateway
 import connectors
 from database import engine
 import identity
@@ -308,14 +309,14 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
 
 @router.get("/capabilities")
 async def capabilities(user=Depends(identity.current_user)):
-    return {"evaluation": checks.enabled, "playground": checks.enabled,
+    return {"evaluation": bool(gateway.active), "playground": bool(gateway.active),
             "github_import": connectors.import_enabled, "deliveries": list(connectors.destinations)}
 
 
 @router.post("/playground")
 async def playground(body: Prompt, user=Depends(identity.current_user)):
-    if not checks.enabled:
-        raise HTTPException(503, "Configure MODEL_BASE_URL and MODEL_NAME")
+    if not gateway.active:
+        raise HTTPException(503, "Ask an administrator to configure the LLM gateway")
     try:
         return {"output": await checks.generate(body.instruction, body.input)}
     except Exception:

@@ -117,15 +117,21 @@ export function Options({ groups }: { groups: Group[] }) {
     </option>
   ));
 }
-export function ModelNotice() {
+export function ModelNotice({ admin }: { admin: boolean }) {
   return (
     <div className="notice">
       <CircleAlert />
       <div>
         <strong>Evaluation unavailable</strong>
         <p>
-          Set <code>MODEL_BASE_URL</code> and <code>MODEL_NAME</code> on the API
-          and recreate it. Retry pending checks after setup.
+          {admin ? (
+            <a className="gateway-link" href="#gateway">
+              Configure the LLM gateway
+            </a>
+          ) : (
+            "Ask an administrator to configure the LLM gateway"
+          )}
+          . Retry pending checks after setup.
         </p>
       </div>
     </div>

@@ -11,6 +11,14 @@ Use the same origin as the web portal. All paths below start with `/api`. Send `
 - `POST /skills/{slug}/versions/{id}/review` accepts `{decision:"approved"|"rejected"}` from an administrator or manager within scope. `POST /skills/{slug}/versions/{id}/retry` retries failed or unavailable checks.
 - `GET /capabilities` returns booleans including `evaluation`. `POST /playground` accepts `{instruction,input}` and returns `{output}`. Evaluation uses the configured model only.
 
+## Gateway administration
+
+These routes require an administrator portal session. See [gateway setup](local-model.md) for destination and operator controls.
+
+- `GET /gateway` returns `{enabled,managed,base_url,model,has_key}`. When `managed` is true, the operator controls the connection and changes return 409.
+- `POST /gateway/test` accepts `{base_url,model,key_action,key?}`. Use `replace` with a new bearer key, `keep` for a saved key at the same base URL, or `remove` for keyless operation. A successful synthetic probe returns `{"ok":true}` without saving.
+- `POST /gateway` accepts the same fields and runs a fresh probe before saving. `POST /gateway/disable` deletes the saved connection. Both return the updated settings without the key.
+
 ## Local examples
 
 For the example in `examples/meeting-summary/`, upload SKILL.md as the main file and enter the example cases separately. Example content uses synthetic data. A model response still has to satisfy the cases before publication.

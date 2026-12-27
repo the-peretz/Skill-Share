@@ -1,29 +1,9 @@
-"""Bounded, operator-configured service calls. Never follow redirects or log payloads."""
+"""Bounded service calls. Never follow redirects or log payloads."""
 import asyncio
 import json
-import os
-import urllib.parse
 import urllib.request
 
-base = os.getenv("MODEL_BASE_URL", "").rstrip("/")
-model = os.getenv("MODEL_NAME", "")
-key = os.getenv("MODEL_API_KEY", "")
-enabled = bool(base and model)
-
-
-def configure():
-    if not (base or model or key):
-        return
-    try:
-        url = urllib.parse.urlsplit(base)
-        if (enabled and url.scheme in ("http", "https") and url.hostname
-                and not (url.username or url.password or url.query or url.fragment)
-                and model.strip() and not any(c.isspace() for c in base)):
-            return
-    except ValueError:
-        pass
-    raise RuntimeError("Set MODEL_BASE_URL to an HTTP(S) API base and MODEL_NAME, "
-                       "or remove both and MODEL_API_KEY")
+import gateway
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -31,10 +11,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post(url, data, token=""):
+def post(url, data):
     headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, json.dumps(data).encode(), headers)
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with client.open(req, timeout=25) as response:
@@ -60,15 +38,6 @@ async def scan(files, expected):
 
 
 async def generate(instruction, prompt):
-    data = {"model": model, "messages": [{"role": "system", "content": instruction},
-                                        {"role": "user", "content": prompt}],
-            "max_tokens": 512, "temperature": 0}
-    async with asyncio.timeout(30):
-        result = await asyncio.to_thread(post, base + "/chat/completions", data, key)
-    choice, = result["choices"]
-    message = choice["message"]
-    content = message["content"]
-    if (choice["finish_reason"] != "stop" or message["role"] != "assistant"
-            or not isinstance(content, str) or not content.strip()):
-        raise ValueError("Incomplete response")
-    return content
+    if not gateway.active:
+        raise ValueError("Model unavailable")
+    return await gateway.complete(gateway.active, instruction, prompt)

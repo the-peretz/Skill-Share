@@ -1,0 +1,7 @@
+# Layer after fixture.yaml to opt into administrator configuration.
+services:
+  api:
+    environment:
+      MODEL_BASE_URL: ""
+      MODEL_NAME: ""
+      MODEL_ALLOWED_BASE_URLS: http://model:8080/v1

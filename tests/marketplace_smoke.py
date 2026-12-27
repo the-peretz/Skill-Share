@@ -12,6 +12,7 @@ from zipfile import ZipFile
 from runtime_smoke import ROOT, PROJECT, HTTP, check_ready, compose, shutdown, sql
 
 fixture = ("-f", "tests/fixture.yaml")
+portal = (*fixture, "-f", "tests/gateway.yaml")
 
 
 def managers(call, admin, owner, body, first):
@@ -165,8 +166,51 @@ def exercise():
     wait(first, evaluation="unavailable")
     assert not call("skills", reader)
     call(slug + "/download", owner, status=404)
+    compose(*portal, "up", "--wait", "--wait-timeout", "60", "model", "api", timeout=90)
+    origin = check_ready()
+    base = "http://model:8080/v1"
+    config = dict(base_url=base, model="keyed", key_action="replace", key="fixture-keyed")
+    for token in (cli, owner):
+        call("gateway", token, status=403)
+        call("gateway/test", token, config, 403)
+        call("gateway", token, config, 403)
+        call("gateway/disable", token, {}, 403)
+    for url in ("https://127.0.0.1", "https://[::1]", "https://169.254.169.254",
+                "https://[::ffff:127.0.0.1]", "http://model:8080", base + "/other",
+                base + "?key=secret", base + "#fragment", "https://user:pass@localhost"):
+        call("gateway/test", admin, dict(config, base_url=url), 422)
+    call("gateway/test", admin, dict(config, base_url=base + "/" + config["key"]), 422)
+    assert call("gateway/test", admin, config) == {"ok": True}
+    assert not call("gateway", admin)["enabled"] and not call("capabilities", owner)["evaluation"]
+    saved = dict(base_url=base, model="keyed", has_key=True, managed=False, enabled=True)
+    assert call("gateway", admin, config) == saved
+    assert call("gateway", admin) == saved
+    assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
+    assert call("assist", owner, dict(action="review", text="hello"))["output"] == "Unassigned"
+    assert compose("exec", "-T", "api", "stat", "-c", "%a", "/gateway/connection.json") == "600"
+    compose(*portal, "up", "--force-recreate", "--no-deps", "--wait", "--wait-timeout", "60", "api", timeout=90)
+    origin = check_ready()
+    assert call("gateway", admin) == saved
+    assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
+    keep = dict(base_url=base, model="keyed", key_action="keep")
+    call("gateway/test", admin, dict(keep, base_url="https://other.invalid/v1"), 422)
+    call("gateway", admin, dict(keep, model="redirect"), 502)
+    call("gateway", admin, dict(config, key="wrong"), 502)
+    assert call("gateway", admin, keep) == saved
+    assert call("gateway", admin, dict(config, model="rotated", key="fixture-rotated"))["has_key"]
+    assert not call("gateway", admin, dict(base_url=base, model="fixture", key_action="remove"))["has_key"]
+    assert not call("gateway/disable", admin, {})["enabled"]
+    assert not call("capabilities", owner)["evaluation"]
+    compose("exec", "-T", "api", "test", "!", "-e", "/gateway/connection.json")
+    assert "fixture-rotated" not in compose("logs", "api")
+    events = [row for row in call("audit", admin) if row["action"].startswith("gateway.")]
+    assert {row["action"] for row in events} == {"gateway.save", "gateway.disable"}
+    assert all(row["detail"] == "portal" for row in events)
     compose(*fixture, "up", "--wait", "--wait-timeout", "60", "model", "api", timeout=90)
     origin = check_ready()
+    assert call("gateway", admin)["managed"]
+    call("gateway", admin, config, 409)
+    call("gateway/disable", admin, {}, 409)
     assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
     call(first + "/retry", owner, {})
     wait(first, status="released", case_results=[True, True])

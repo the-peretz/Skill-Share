@@ -90,7 +90,10 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
         <Refresh refresh={w.refresh} />
         {discover && <SubmitLink />}
       </Title>
-      {!w.capabilities.evaluation && review && <ModelNotice />}
+      {!w.capabilities.evaluation &&
+        (review || (discover && w.user.is_admin)) && (
+          <ModelNotice admin={w.user.is_admin} />
+        )}
       <div className="tools">
         <div className="search">
           <Search />
@@ -411,7 +414,9 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         ))}
       </div>
       {v.reason && <p>{v.reason}</p>}
-      {current && !w.capabilities.evaluation && <ModelNotice />}
+      {current && !w.capabilities.evaluation && (
+        <ModelNotice admin={w.user.is_admin} />
+      )}
       <div className="between">
         <h3 className="row">
           <FileCode />

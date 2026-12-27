@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 from runtime_smoke import PROJECT, ROOT, compose, shutdown
 
-FIXTURE = ("-f", "tests/fixture.yaml")
+FIXTURE = ("-f", "tests/fixture.yaml", "-f", "tests/gateway.yaml")
 
 
 def journey(page, secret):
@@ -24,6 +24,27 @@ def journey(page, secret):
         page.locator(f'input[name="{key}"]').fill(value)
     button("Create administrator").click()
     page.get_by_text("Share the first skill", exact=True).wait_for()
+    page.get_by_role("link", name="Configure the LLM gateway").click()
+
+    def connect(key):
+        page.get_by_label("Base URL").fill("http://model:8080/v1")
+        page.get_by_label("Model ID").fill("keyed" if key else "fixture")
+        page.get_by_label("API key (optional)").fill(key)
+        assert button("Save gateway").is_disabled()
+        button("Test connection").click()
+        button("Save gateway").click()
+        page.get_by_text("Enabled", exact=True).wait_for()
+
+    connect("fixture-keyed")
+    page.get_by_text("API key saved").wait_for()
+    assert "fixture-keyed" not in page.content()
+    page.set_viewport_size({"width": 390, "height": 844})
+    layout()
+    button("Disable gateway").click()
+    button("Disable and delete").click()
+    page.get_by_text("Disabled", exact=True).wait_for()
+    connect("")
+    page.set_viewport_size({"width": 1360, "height": 880})
     page.locator('nav a[href="#submit"]').click()
     page.locator('[name="name"]').fill("Meeting summary")
     page.locator('[name="slug"]').fill("meeting-summary")

@@ -10,15 +10,7 @@ release stays available while another submission is under review.
 
 ## Model configuration
 
-Leave MODEL_BASE_URL, MODEL_NAME and MODEL_API_KEY empty for local review
-without a model. Evaluation will show unavailable. To enable it, set the
-first two in the Compose environment and recreate the API with
-`docker compose up -d api`. For example, use
-`MODEL_BASE_URL=http://model:8080/v1` for an OpenAI-compatible service
-named model on the default Compose network. Use its served model identifier
-as MODEL_NAME. Supply MODEL_API_KEY only when needed. Use HTTPS for remote
-services. The API sends a bearer key if configured. Never include credentials
-in the URL.
+Administrators can [configure a gateway](local-model.md) in **Manage → LLM gateway**. Leave it disabled for local review without evaluation. Existing operator settings take precedence.
 
 Evaluation sends the full SKILL.md as a system message and one case input
 per chat completion. Playground sends the instruction and input. Consider

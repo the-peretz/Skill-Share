@@ -28,6 +28,7 @@ services:
       PACKAGE_STORAGE: ${PACKAGE_STORAGE:-local}
       S3_BUCKET: ${S3_BUCKET:-}
       AWS_REGION: ${AWS_REGION:-}
+      MODEL_ALLOWED_BASE_URLS: ${MODEL_ALLOWED_BASE_URLS:-}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
@@ -36,6 +37,7 @@ services:
         condition: service_started
     volumes:
       - packages:/packages
+      - gateway:/gateway
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 3s
@@ -51,4 +53,5 @@ networks:
     internal: true
 
 volumes:
+  gateway:
   packages:

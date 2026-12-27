@@ -1,0 +1,223 @@
+"""Admin-managed model connection for a single API process."""
+import asyncio
+from dataclasses import asdict, dataclass, field
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import tempfile
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+import httpx
+from pydantic import Field, SecretStr
+
+import identity
+from database import engine
+
+router = APIRouter(prefix="/api/gateway", dependencies=[Depends(identity.admin)])
+settings = Path("/gateway/connection.json")
+allowed = {entry.strip().rstrip("/") for entry in os.getenv("MODEL_ALLOWED_BASE_URLS", "").split(",")}
+
+
+@dataclass(frozen=True)
+class Connection:
+    base_url: str
+    model: str
+    key: str = field(repr=False)
+
+    def endpoint(self):
+        if (not re.fullmatch(r"https?://[a-zA-Z0-9.\[\]:_-]+(?:/[a-zA-Z0-9._~-]+)*", self.base_url)
+                or any(segment in (".", "..") for segment in self.base_url.split("/"))
+                or not self.model.strip()):
+            raise ValueError()
+        url = httpx.URL(self.base_url + "/chat/completions")
+        if not url.host or url.port == 0 or url.raw_host.decode() != url.host or (url.port or 443) > 65535:
+            raise ValueError()
+        return url
+
+
+active: Connection | None = None
+managed = False
+
+
+def configure():
+    global active, managed
+    base, model, key = (os.getenv(name, "") for name in ("MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"))
+    managed = bool(base or model or key)
+    try:
+        if managed:
+            active = Connection(base.rstrip("/"), model, key)
+        elif settings.exists():
+            active = Connection(**json.loads(settings.read_text()))
+        else:
+            active = None
+        if active:
+            active.endpoint()
+    except Exception:
+        raise RuntimeError("Invalid model configuration. Check the gateway volume or MODEL_BASE_URL, "
+                           "MODEL_NAME and MODEL_API_KEY.") from None
+
+
+def persist(connection):
+    # No await between atomic replacement and publishing the immutable snapshot.
+    global active
+    if connection is None:
+        settings.unlink(missing_ok=True)
+    else:
+        with tempfile.NamedTemporaryFile(dir=settings.parent, mode="w", delete=False) as temp:
+            try:
+                json.dump(asdict(connection), temp)
+                temp.flush()
+                os.fsync(temp.fileno())
+                os.replace(temp.name, settings)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
+    active = connection
+
+
+def public(address):
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6:
+        if ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip not in ipaddress.ip_network("2000::/3"):
+            return False
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+async def destination(connection):
+    url = connection.endpoint()
+    if managed or connection.base_url in allowed:
+        return url
+    denied = HTTPException(422, "Use a public HTTPS base URL or ask the operator to allow this exact local URL.")
+    if url.scheme != "https":
+        raise denied
+    answers = await asyncio.get_running_loop().getaddrinfo(
+        url.host, url.port or 443, type=socket.SOCK_STREAM)
+    if not answers or not all(public(row[4][0]) for row in answers):
+        raise denied
+    # Connect to the validated address, preserving Host and TLS verification.
+    return url.copy_with(host=answers[0][4][0])
+
+
+async def complete(connection, instruction, prompt):
+    original = connection.endpoint()
+    data = {"model": connection.model, "messages": [{"role": "system", "content": instruction},
+                                                    {"role": "user", "content": prompt}],
+            "max_tokens": 512, "temperature": 0}
+    headers = {"Host": original.netloc.decode(), "Accept-Encoding": "identity"}
+    if connection.key:
+        headers["Authorization"] = "Bearer " + connection.key
+    async with asyncio.timeout(30):
+        target = await destination(connection)
+        async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
+            async with client.stream("POST", target, json=data, headers=headers,
+                                     extensions={"sni_hostname": original.host}) as response:
+                if response.status_code != 200:
+                    raise ValueError()
+                raw = bytearray()
+                async for part in response.aiter_raw():
+                    raw.extend(part)
+                    if len(raw) > 65536:
+                        raise ValueError()
+    choice, = json.loads(raw)["choices"]
+    message = choice["message"]
+    content = message["content"]
+    if (choice["finish_reason"] != "stop" or message["role"] != "assistant"
+            or not isinstance(content, str) or not content.strip()
+            or (connection.key and connection.key in content)):
+        raise ValueError("Incomplete or unsafe response")
+    return content
+
+
+class Draft(identity.Input):
+    base_url: str = Field(min_length=1, max_length=1024)
+    model: str = Field(min_length=1, max_length=256, pattern=r"^[^\s\x00-\x1f]+$")
+    key_action: Literal["keep", "replace", "remove"]
+    key: SecretStr | None = None
+
+    def connection(self):
+        base = self.base_url.rstrip("/")
+        key = self.key.get_secret_value() if self.key else ""
+        if self.key_action == "keep":
+            if not active or not active.key or base != active.base_url:
+                raise HTTPException(422, "Replace or remove the saved key when changing the base URL.")
+            key = active.key
+        elif self.key_action == "replace":
+            if not re.fullmatch(r"[!-~]{1,4096}", key):
+                raise HTTPException(422, "Enter an API key without spaces.")
+        else:
+            key = ""
+        if key and (key in base.split("/") or key == self.model or
+                    (len(key) >= 8 and (key in base or key in self.model))):
+            raise HTTPException(422, "Keep the API key out of the base URL and model ID.")
+        candidate = Connection(base, self.model, key)
+        try:
+            candidate.endpoint()
+        except (ValueError, httpx.InvalidURL):
+            raise HTTPException(422, "Enter an API base URL without credentials, query or fragment.") from None
+        return candidate
+
+
+@router.get("")
+async def status():
+    return {"enabled": bool(active), "managed": managed, "has_key": bool(active and active.key),
+            "base_url": active.base_url if active else "", "model": active.model if active else ""}
+
+
+def editable():
+    if managed:
+        raise HTTPException(409, "This gateway is managed by the operator.")
+
+
+async def probe(body):
+    editable()
+    candidate = body.connection()
+    try:
+        await complete(candidate, "This is a connection test.", "Reply with OK.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "Connection test failed. Check the base URL, model ID and API key.") from None
+    return candidate
+
+
+@router.post("/test")
+async def test(body: Draft):
+    await probe(body)
+    return {"ok": True}
+
+
+async def commit(session, previous, candidate):
+    _, actor, digest = session
+    async with engine.begin() as conn:
+        # Use the same lock order as account edits. A slow probe holds no locks.
+        await identity.query(conn, "SELECT id FROM installation FOR UPDATE")
+        if not (await identity.query(conn, """
+            SELECT id FROM users WHERE id=:uid AND active AND is_admin FOR UPDATE
+        """, uid=actor["id"])).first():
+            raise HTTPException(403, "Administrator required")
+        await identity.lock_portal_session(conn, actor["id"], digest)
+        if previous is not active:
+            raise HTTPException(409, "Gateway settings changed. Refresh and try again.")
+        action = "gateway.save" if candidate else "gateway.disable"
+        await identity.audit(conn, actor["id"], action, "portal")
+        try:
+            persist(candidate)
+        except OSError:
+            raise HTTPException(503, "Cannot write the private gateway volume.") from None
+    return await status()
+
+
+@router.post("")
+async def save(body: Draft, session=Depends(identity.authenticated)):
+    previous = active
+    candidate = await probe(body)
+    return await commit(session, previous, candidate)
+
+
+@router.post("/disable")
+async def disable(session=Depends(identity.authenticated)):
+    editable()
+    return await commit(session, active, None)

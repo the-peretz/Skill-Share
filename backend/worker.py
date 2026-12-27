@@ -4,6 +4,7 @@ import json
 import logging
 
 import checks
+import gateway
 from database import engine
 from identity import audit, query
 from marketplace import activate, lock_skill
@@ -24,7 +25,10 @@ async def claim():
         """)).first()
 
 
-async def check(job):
+CHANGED = ("passed", "error", [], "Gateway changed during evaluation")
+
+
+async def check(job, connection):
     if job.attempts > 3:
         return "error", "pending", [], "Check timed out"
     try:
@@ -34,12 +38,16 @@ async def check(job):
                 return "failed", "pending", [], "Static scan flagged package content"
     except Exception:
         return "error", "pending", [], "Storage or scanner verification failed"
-    if not checks.enabled:
-        return "passed", "unavailable", [], "Configure MODEL_BASE_URL and MODEL_NAME"
+    if connection is not gateway.active:
+        return CHANGED
+    if not connection:
+        return "passed", "unavailable", [], "Ask an administrator to configure the LLM gateway"
     results = []
     try:
         for case in job.cases:
-            output = await checks.generate(files["SKILL.md"], case["input"])
+            output = await gateway.complete(connection, files["SKILL.md"], case["input"])
+            if connection is not gateway.active:
+                return CHANGED
             results.append(bool(case["contains"]) and all(term in output for term in case["contains"]))
     except Exception:
         return "passed", "error", results, "Model request or response failed"
@@ -49,12 +57,17 @@ async def check(job):
 
 
 async def process(job):
+    connection = gateway.active
     if job.status == "rejected":
         result = None
     else:
         async with asyncio.timeout(280):
-            result = await check(job)
+            result = await check(job, connection)
     async with engine.begin() as conn:
+        # Serialize final evidence with gateway changes, after all network calls.
+        await query(conn, "SELECT id FROM installation FOR SHARE")
+        if result and result[0] == "passed" and connection is not gateway.active:
+            result = CHANGED
         await lock_skill(conn, job.slug)
         # Expired leases can be reclaimed. Only the current claimant can commit.
         row = (await query(conn, """

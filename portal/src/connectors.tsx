@@ -35,9 +35,15 @@ export function Assistance({
         </label>
       )}
       <p>
-        {w.capabilities.evaluation
-          ? `The configured model receives ${generate ? "your prompt" : "SKILL.md"}. Check its suggestions before use. This action never approves a release.`
-          : "Unavailable until the operator sets MODEL_BASE_URL and MODEL_NAME."}
+        {w.capabilities.evaluation ? (
+          `The configured model receives ${generate ? "your prompt" : "SKILL.md"}. Check its suggestions before use. This action never approves a release.`
+        ) : w.user.is_admin ? (
+          <a className="gateway-link" href="#gateway">
+            Configure the LLM gateway
+          </a>
+        ) : (
+          "Ask an administrator to configure the LLM gateway."
+        )}
       </p>
       <button
         type="button"

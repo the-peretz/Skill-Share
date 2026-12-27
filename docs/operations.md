@@ -6,6 +6,8 @@ The default stack is for one trusted host. Keep the database socket volume priva
 
 Use a private directory outside the checkout. Back up the database and files from the same point in time. The example assumes the bundled PostgreSQL service and local package storage. With remote storage, retain a matching object-store snapshot instead. Record the Git revision and keep operator configuration in a separate secrets store.
 
+The portal gateway connection and bearer key live separately in the API-only `gateway` volume. The example deliberately excludes them from the rehearsal. For disaster recovery, keep the endpoint, model and a replacement key in your secrets manager or take a separate encrypted snapshot of this volume while the API is stopped. Reconfigure the gateway only after verifying the restored installation and the intended destination. Keep the volume private to one installation and one API process.
+
 ```sh
 set -eu
 umask 077
@@ -33,7 +35,7 @@ export COMPOSE_FILE=docker-compose.yml
 export COMPOSE_DISABLE_ENV_FILE=1
 export GITHUB_IMPORT_ENABLED=false GITHUB_SYNC_ENABLED=false SLACK_ENABLED=false
 export SCIM_ENABLED=false OIDC_ENABLED=false
-export MODEL_BASE_URL='' MODEL_NAME='' MODEL_API_KEY='' PUBLIC_ORIGIN=''
+export MODEL_ALLOWED_BASE_URLS='' MODEL_BASE_URL='' MODEL_NAME='' MODEL_API_KEY='' PUBLIC_ORIGIN=''
 export SLACK_WEBHOOK_URL='' GITHUB_SYNC_TOKEN='' SCIM_TOKEN='' OIDC_CLIENT_SECRET=''
 export COMPOSE_PROJECT_NAME="restore-$(date +%s)"
 export API_PORT=18000 WEB_PORT=13000

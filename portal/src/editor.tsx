@@ -352,7 +352,7 @@ export function Editor({
             Add case
           </button>
         </section>
-        {!w.capabilities.evaluation && <ModelNotice />}
+        {!w.capabilities.evaluation && <ModelNotice admin={w.user.is_admin} />}
         {w.capabilities.deliveries.length > 0 && (
           <p>
             When both scopes are unrestricted, release also triggers{" "}
@@ -398,7 +398,7 @@ export function Playground({ w }: { w: Workspace }) {
           );
         }}
       >
-        {!w.capabilities.playground && <ModelNotice />}
+        {!w.capabilities.playground && <ModelNotice admin={w.user.is_admin} />}
         <label>
           Instructions
           <textarea name="instruction" rows={7} maxLength={4096} required />

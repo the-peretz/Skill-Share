@@ -1,6 +1,26 @@
-# Local evaluation with Ollama
+# Connect a model gateway
 
-Skill-Share uses a model selected by the operator. A browser or an uploaded skill cannot set the destination. Leave the provider unset if you do not want content sent to a model. In that mode administrators can review submissions, and versions wait for evaluation.
+After creating the administrator account, follow **Configure the LLM gateway** on Discover or open **Manage → LLM gateway**. Setup is optional. Without a model, people can submit and review skills, but publication waits for evaluation.
+
+1. Enter an OpenAI-compatible **Base URL**, including the version prefix, for example `https://gateway.example.org/v1`. Skill-Share appends `/chat/completions`. Leave out credentials, query strings and fragments.
+2. Enter the **Model ID** exactly as served by the gateway. Enter an **API key** only if the service expects a bearer token.
+3. Choose **Test connection**. The API sends a short synthetic prompt and checks for a completed assistant response. No workspace content is used.
+4. Choose **Save gateway**. Saving tests the settings again before activating them. Each test can incur provider charges. If either fails, verify the address, model and key. A failed probe leaves the existing settings in place.
+5. Try **Open Playground** or retry pending checks from the skill details. The change takes effect immediately for new model calls without a rebuild. Other signed-in users can refresh Discover to update availability.
+
+Only connect a service authorized to receive workspace content. Evaluation sends SKILL.md and case inputs. Playground, drafting and AI review send the submitted instructions or text. The same connection serves authorized MCP assistance. Changing it during an evaluation discards that attempt and uses the normal retry policy.
+
+A saved key is write-only. Choose **Keep saved key**, **Replace key** or **Remove key**. Changing the base URL requires replacement or removal. **Disable gateway → Disable and delete** removes the saved connection and key. Calls already sent may finish. Disable or rotation here does not revoke tokens at the provider.
+
+## Operator controls
+
+The administrator page accepts public HTTPS endpoints. The API resolves the hostname on each call, rejects nonpublic results and connects to the checked IP using the original hostname for TLS. Redirects are refused. To permit a trusted local endpoint, set `MODEL_ALLOWED_BASE_URLS` to its exact API base URL. Separate multiple URLs with commas. Recreate the API after changing the list. Plain HTTP exposes prompts and keys on the network, so reserve it for isolated services.
+
+Existing deployments can keep setting `MODEL_BASE_URL` and `MODEL_NAME` with an optional `MODEL_API_KEY`. This operator override makes the page read-only and takes precedence over the saved connection. Clear all three and recreate the API to resume portal control, including any previously saved connection. Never commit credentials.
+
+Run a single API process with the persistent `gateway` volume. It holds `/gateway/connection.json` with the key in plaintext, mode 0600, owned by the API user (UID 10001). Only the API mounts this volume. Protect the host, Docker access and backups. See [backup and restore](operations.md#backup).
+
+## Local evaluation with Ollama
 
 The example below runs Ollama on the same Compose network. It needs disk space for model weights and enough memory for inference. Check the model's license and resource requirements before installation. The example deliberately uses a separate local file so a normal startup never downloads weights.
 
@@ -14,9 +34,7 @@ services:
       - models:/root/.ollama
   api:
     environment:
-      MODEL_BASE_URL: http://model:11434/v1
-      MODEL_NAME: qwen2.5:1.5b
-      MODEL_API_KEY: ""
+      MODEL_ALLOWED_BASE_URLS: http://model:11434/v1
 volumes:
   models:
 ```
@@ -30,7 +48,7 @@ docker compose exec -T model ollama pull qwen2.5:1.5b
 docker compose up -d --build
 ```
 
-The separator above is for macOS and Linux. Keep the same Compose file selection for later starts and stops. If using another OpenAI-compatible service, supply its base URL including the version prefix and its model ID. Supply a key through operator configuration only when the service requires it. Do not commit credentials.
+The separator above is for macOS and Linux. Keep the same Compose file selection for later starts and stops. In **Manage → LLM gateway**, enter `http://model:11434/v1` and `qwen2.5:1.5b`. Leave the API key blank, test and save.
 
 ## Check a publication
 

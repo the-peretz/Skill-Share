@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import connectors
 import checks
+import gateway
 import identity
 from app import app, migrate
 from database import engine
@@ -81,7 +82,7 @@ async def exercise(api):
         api.headers["authorization"] = "Bearer " + (await identity.new_session(conn, uid))["token"]
     with patch.dict(os.environ, {}, clear=True):
         connectors.configure()
-    checks.enabled = False
+    gateway.active = None
     assert (await api.post("/api/community/github", json=source)).status_code == 503
     for action in ("review", "generate"):
         assert (await api.post("/api/assist", json=dict(action=action, text="test"))).status_code == 503
@@ -96,7 +97,7 @@ async def exercise(api):
         result = await api.post("/api/community/github", json=dict(source, repo="public/" + name))
         assert result.is_error and len(calls) == before + 1
     assert (await api.post("/api/community/github", json=source)).json() == {"content": "Demo"}
-    checks.enabled = True
+    gateway.active = gateway.Connection("https://example.invalid", "fixture", "")
     with patch.object(checks, "generate", AsyncMock(return_value="advice")) as generate:
         for action in ("review", "generate"):
             assert (await api.post("/api/assist", json=dict(action=action, text="test"))).json() == {"output": "advice"}
@@ -145,6 +146,18 @@ async def exercise(api):
     assert await connectors.process_one() and await connectors.process_one()
     assert all(r["status"] == "delivered" for r in (await api.get("/api/deliveries")).json())
     assert len(pulls) == 1
+    # Revoke the current portal session while a gateway save is testing connectivity.
+    async def revoke(*args):
+        async with engine.begin() as conn:
+            await query(conn, "DELETE FROM sessions")
+        return "OK"
+
+    before = gateway.active
+    with patch.object(gateway, "complete", revoke), patch.object(gateway, "persist") as persist:
+        draft = dict(base_url="https://example.invalid/v1", model="fixture", key_action="remove")
+        assert (await api.post("/api/gateway", json=draft)).status_code == 401
+        persist.assert_not_called()
+    assert gateway.active is before
     print("Connector contract passed")
 
 

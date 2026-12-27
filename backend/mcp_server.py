@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
-import checks
+import gateway
 import connectors
 import identity
 import marketplace
@@ -63,7 +63,7 @@ def permissions(user):
     allowed = set()
     if "author" in user["mcp_scopes"]:
         allowed.update(("submit", "inspect", "status", "retry"))
-        if checks.enabled:
+        if gateway.active:
             allowed.add("assist")
     if reviewer(user):
         allowed.update(("pending", "inspect", "status", "review", "audit"))
