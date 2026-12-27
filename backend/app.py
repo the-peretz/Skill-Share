@@ -18,6 +18,8 @@ import marketplace
 import distribution
 import mcp_server
 import worker
+import federation
+import scim
 
 
 config = Config()
@@ -33,6 +35,7 @@ def migrate(connection):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     checks.configure()
+    federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
         await connection.run_sync(migrate)
     task = asyncio.create_task(worker.run())
@@ -46,6 +49,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(identity.router)
+app.include_router(federation.router)
+app.include_router(scim.router)
+app.add_exception_handler(scim.SCIMError, scim.error_response)
 app.include_router(marketplace.router)
 app.include_router(distribution.router)
 app.include_router(mcp_server.router)

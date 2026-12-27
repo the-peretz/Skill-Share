@@ -1,3 +1,4 @@
+import { SingleSignOn } from "./federation";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -138,6 +139,7 @@ function Login({
             {setup ? "Create administrator" : "Sign in"}
             <ArrowRight />
           </button>
+          {!setup && <SingleSignOn enter={enter} />}
           {setup && (
             <button type="button" onClick={() => location.reload()}>
               Check setup status

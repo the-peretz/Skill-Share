@@ -1,3 +1,4 @@
+import { IdentityLink } from "./federation";
 import { useState } from "react";
 import { Check, Plus } from "lucide-react";
 import type { User, Workspace } from "./model";
@@ -291,11 +292,14 @@ export function Admin({ w }: Props) {
         )}
       </Title>
       {editing ? (
-        <Member
-          w={w}
-          user={editing === "new" ? undefined : editing}
-          close={() => set(undefined)}
-        />
+        <div className="stack">
+          <Member
+            w={w}
+            user={editing === "new" ? undefined : editing}
+            close={() => set(undefined)}
+          />
+          {editing !== "new" && <IdentityLink w={w} user={editing} />}
+        </div>
       ) : (
         <div className="stack">
           <section className="panel">
