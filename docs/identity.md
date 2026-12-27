@@ -30,7 +30,7 @@ A user has `id`, `email`, `name`, `is_admin` (default false), `active` (default 
 
 ## Browser approval for CLI and MCP clients
 
-This is a first-party device exchange. Approving either client grants access to permitted releases and allows changes to your personal subscriptions. Those changes affect the next CLI sync. The API provides the routes below. Clients supply their configured deployment origin and the portal supplies the approval UI.
+This is a first-party device exchange. Approving either client grants access to permitted releases and allows changes to your personal subscriptions. Those changes affect the next CLI sync. The API provides the routes below. See [optional MCP permissions](clients.md#optional-mcp-permissions) for the separately approved author and reviewer grants. Clients supply their configured deployment origin and the portal supplies the approval UI.
 
 1. Send `POST /device` with `{audience}`, either `cli` or `mcp`. Keep `device_code` private. Display `user_code` to the user. Both codes expire in 300 seconds.
 2. Direct the user to the same deployment in a browser. The signed-in user should check the audience and enter the displayed code only for a login they initiated. Require explicit confirmation before sending `POST /device/approve` with `{user_code, audience}` using the portal bearer.

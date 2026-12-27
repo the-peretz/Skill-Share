@@ -24,22 +24,30 @@ If a command fails, check disk capacity and service logs. Restart the original A
 
 ## Restore rehearsal
 
-Use a separate Compose project with empty volumes and a free local port. Never run a restore against a live installation. Start from the backed-up application revision. Verify the archive source before extraction.
+Use a separate Compose project with empty volumes and two free local ports. Never run a restore against a live installation. Start from the backed-up application revision. Verify the archive source before extraction.
 
 ```sh
+# Run in a dedicated shell. Set backup to the verified snapshot directory.
+set -eu
+export COMPOSE_FILE=docker-compose.yml
+export COMPOSE_DISABLE_ENV_FILE=1
+export GITHUB_IMPORT_ENABLED=false GITHUB_SYNC_ENABLED=false SLACK_ENABLED=false
+export SCIM_ENABLED=false OIDC_ENABLED=false
+export MODEL_BASE_URL='' MODEL_NAME='' MODEL_API_KEY='' PUBLIC_ORIGIN=''
+export SLACK_WEBHOOK_URL='' GITHUB_SYNC_TOKEN='' SCIM_TOKEN='' OIDC_CLIENT_SECRET=''
 export COMPOSE_PROJECT_NAME="restore-$(date +%s)"
-export API_PORT=18000
+export API_PORT=18000 WEB_PORT=13000
 docker compose up -d --wait db
 docker compose exec -T db pg_restore -U postgres --exit-on-error --single-transaction -d skillshare < "$backup/database.dump"
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d skillshare \
-  -c 'TRUNCATE sessions, devices; UPDATE installation SET setup_digest=NULL, setup_expires=NULL;'
+  -c 'TRUNCATE sessions, devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL;'
 docker compose run --build --rm --no-deps -T api python -c 'import sys,tarfile
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as source:
     source.extractall("/packages", filter="data")' < "$backup/packages.tar"
 docker compose up -d --build --wait
 ```
 
-Keep outbound integrations disabled during rehearsal. Check that a fresh sign-in works, the expected users and audit events are present and several packages download with matching hashes. Confirm the original installation ID, then stop the restore project. Unset the project name and port in your shell before operating the original installation.
+Use http://127.0.0.1:13000 and keep outbound integrations disabled during rehearsal. Check that a fresh sign-in works, the expected users and audit events are present and several packages download with matching hashes. Confirm the original installation ID, then stop the restore project. Run `docker compose down` in the dedicated shell, then exit that shell before operating the original installation.
 
 ## Upgrade
 

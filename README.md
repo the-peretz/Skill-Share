@@ -62,7 +62,8 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 - [OIDC and SCIM](docs/federation.md)
 - [Community imports, GitHub and Slack](docs/connectors.md)
 - [External PostgreSQL, S3 and Terraform](deployment/README.md)
-- [Migration and verification](docs/migration.md)
+- [Migration inventory and compatibility boundaries](docs/migration.md)
+- [Running the verification suite](docs/verification.md)
 - [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md) and [community expectations](CODE_OF_CONDUCT.md)
 
 ## License
