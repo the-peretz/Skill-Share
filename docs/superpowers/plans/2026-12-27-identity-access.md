@@ -24,3 +24,7 @@
 ### 4. Verification
 - [ ] Document modes, provider setup, trust, delay and recovery in docs/federation.md and link README.md. Verify mock coverage separately from live services.
 - [ ] Run python3.12 -B -m unittest discover -s tests, python3.12 -B tests/distribution_files.py and each tests/*_smoke.py sequentially with time limits. Check git diff --check, clean working tree and test cleanup. Review the whole branch before local integration. No push or release.
+
+### Required regression cases in tests/federation_smoke.py
+- [ ] Task 1 tests atomic rollback of mixed invalid SCIM requests and concurrent device exchange vs removal, then checks every issued credential.
+- [ ] Task 2 denies unsafe provider destinations, redirects and reuse of credentials after endpoint edits. Assert failed candidate test preserves working settings. Verify OIDC-only missing group denial commits grant removal, invalidating portal, CLI, npm, MCP sessions and pending device approvals.
