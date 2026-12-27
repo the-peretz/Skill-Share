@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skill-Share • A self-hosted catalog for AI skills</title>
+  <meta name="description" content="Review, test and share AI skills with your team. Run the open-source Skill-Share catalog locally with Docker or on AWS with Terraform.">
+  <meta name="theme-color" content="#101215">
+  <meta property="og:title" content="Skill-Share • A self-hosted catalog for AI skills">
+  <meta property="og:description" content="Watch the demo and start a catalog for your team with Docker or AWS.">
+  <meta property="og:image" content="https://the-peretz.github.io/Skill-Share/poster.jpg">
+  <meta property="og:url" content="https://the-peretz.github.io/Skill-Share/">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="./"><img src="mark.svg" alt="" width="32" height="32">Skill-Share</a>
+    <nav aria-label="Primary">
+      <a class="wide" href="#workflow">How it works</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/the-peretz/Skill-Share#readme">Docs</a>
+      <a class="external" href="https://github.com/the-peretz/Skill-Share">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div>
+        <a class="eyebrow" href="https://github.com/the-peretz/Skill-Share/releases/tag/v0.3.1"><i></i>Open source &nbsp; / &nbsp; v0.3.1 ↗</a>
+        <h1>One home for <br>your team’s <br><em>AI skills.</em></h1>
+        <p>Turn a folder of instructions into a skill your team can review, test and install from a self-hosted catalog.</p>
+        <div class="actions">
+          <a class="button" href="#install">Get started <span aria-hidden="true">↓</span></a>
+          <a class="text" href="https://github.com/the-peretz/Skill-Share/tree/main/examples/meeting-summary">See a sample skill ↗</a>
+        </div>
+      </div>
+      <figure id="demo">
+        <div class="frame">
+          <video aria-label="Skill-Share product demo" aria-describedby="description" controls playsinline preload="none" poster="poster.jpg" width="1440" height="810">
+            <source src="demo.mp4" type="video/mp4">
+            <track kind="captions" srclang="en" label="English" src="captions.vtt">
+            <a href="demo.mp4">Watch the Skill-Share demo</a>
+          </video>
+        </div>
+        <figcaption id="description"><span>Product demo</span> Follow a meeting summary skill through review, approval and download using sample data. <a href="demo.mp4" download>Download MP4 ↓</a></figcaption>
+      </figure>
+    </section>
+    <section class="workflow" id="workflow">
+      <div class="wrap">
+        <p class="eyebrow">How it works</p>
+        <h2>From draft to install.</h2>
+        <div class="steps">
+          <article>
+            <svg viewBox="0 0 36 36" aria-hidden="true"><path d="M7 32V4h15l7 7v21zM22 4v8h7M12 17h12M12 22h8"/></svg>
+            <h3>Write a skill</h3>
+            <p>Start with <code>SKILL.md</code>. Add supporting files and examples of the results you expect. Save a private draft until it’s ready for review.</p>
+            <a class="text" href="https://github.com/the-peretz/Skill-Share/blob/main/docs/marketplace.md">Authoring guide ↗</a>
+          </article>
+          <article>
+            <svg viewBox="0 0 36 36" aria-hidden="true"><path d="m18 3 13 5v9q0 9-13 16Q5 26 5 17V8zM12 17l4 4 8-8"/></svg>
+            <h3>Check each version</h3>
+            <p>Compare changes and inspect the scan. A release needs reviewer approval and passing test cases through your configured LLM gateway.</p>
+            <a class="text" href="https://github.com/the-peretz/Skill-Share/blob/main/docs/local-model.md">Connect a model ↗</a>
+          </article>
+          <article>
+            <svg viewBox="0 0 36 36" aria-hidden="true"><path d="m18 4 15 8-15 8-15-8zM3 18l15 8 15-8M3 24l15 8 15-8"/></svg>
+            <h3>Share with your team</h3>
+            <p>Limit access by team or department. Members can download a ZIP, sync with the CLI or use approved releases through npm or MCP.</p>
+            <a class="text" href="https://github.com/the-peretz/Skill-Share/blob/main/docs/clients.md">Client guide ↗</a>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section class="install wrap" id="install">
+      <div>
+        <p class="eyebrow">Quick start</p>
+        <h2>Run your own catalog.</h2>
+        <p>Try it locally with Docker Compose 2.20 or later. You can explore the portal before connecting a model or identity provider.</p>
+        <p>Already running Skill-Share? <a href="https://github.com/the-peretz/Skill-Share/blob/main/docs/operations.md">Read the upgrade guide ↗</a></p>
+      </div>
+      <div class="options">
+        <details open name="deployment">
+          <summary>Local Docker</summary>
+          <div class="terminal">
+            <button type="button" hidden>Copy</button>
+            <pre><code>git clone https://github.com/the-peretz/Skill-Share.git
+cd Skill-Share
+docker compose up -d --build --wait
+docker compose exec -T api python -m identity</code></pre>
+          </div>
+          <p>Open <a href="http://127.0.0.1:3000">127.0.0.1:3000</a> and enter the one-time token from your terminal within ten minutes.</p>
+        </details>
+        <details name="deployment">
+          <summary>AWS with Terraform</summary>
+          <div class="terminal">
+            <button type="button" hidden>Copy</button>
+            <pre><code>git clone https://github.com/the-peretz/Skill-Share.git
+cd Skill-Share
+./deploy-aws.sh --dry-run</code></pre>
+          </div>
+          <p>Preview the steps offline. Review the <a href="https://github.com/the-peretz/Skill-Share/blob/main/deployment/terraform/stack/guided.md">prerequisites and costs</a>, then run <code>./deploy-aws.sh</code> for a new installation. AWS charges apply. Live AWS deployment remains unverified.</p>
+        </details>
+        <details name="deployment">
+          <summary>Homebrew CLI</summary>
+          <div class="terminal">
+            <button type="button" hidden>Copy</button>
+            <pre><code>brew install the-peretz/tap/skill-share
+skill-share --version</code></pre>
+          </div>
+          <p>The <a href="https://github.com/the-peretz/homebrew-tap">Homebrew tap</a> installs the command-line client. Connect it to an existing Skill-Share server.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="mark.svg" width="24" height="24" alt="">Skill-Share</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/the-peretz/Skill-Share/blob/main/docs/federation.md">OIDC &amp; SCIM</a>
+      <a href="https://github.com/the-peretz/Skill-Share/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/the-peretz/Skill-Share/blob/main/LICENSE">Apache 2.0</a>
+    </nav>
+  </footer>
+</body>
+</html>
