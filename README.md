@@ -78,6 +78,7 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 - [Migration inventory and compatibility boundaries](docs/migration.md)
 - [Local verification results and release boundaries](docs/preview.md)
 - [Running the verification suite](docs/verification.md)
+- [Building and verifying release artifacts](docs/releasing.md)
 - [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md) and [community expectations](CODE_OF_CONDUCT.md)
 
 ## License
