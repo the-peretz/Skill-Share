@@ -115,7 +115,15 @@ async def community_checks(api, source):
         assert (await api.post(path+"/approve", headers=reviewer)).status_code == 409
     assert (await api.post(path+"/approve", headers=reviewer)).status_code == 200
     assert (await api.get(path)).json()["content"] == "Demo"
+    data = dict(slug="community-demo", version="1.0.0", name="Demo", description="test",
+                source_id=entry["id"], files={"SKILL.md":"Demo"}, cases=[dict(input="A",contains=["B"])])
+    changed = dict(data, files={"SKILL.md":"changed"})
+    assert (await api.post("/api/skills", json=changed)).status_code == 409
+    vid = (await api.post("/api/skills", json=data)).json()["id"]
+    version = await api.get("/api/skills/community-demo/versions/"+vid)
+    assert version.json()["source"] == dict(source, digest=entry["digest"])
     assert (await api.post(path+"/withdraw")).status_code == 200
+    assert (await api.post("/api/skills", json=dict(data, version="1.0.1"))).status_code == 409
     assert (await api.get(path)).status_code == 404
 
 

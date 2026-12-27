@@ -48,6 +48,16 @@ with patch.dict(os.environ, {"PACKAGE_STORAGE": "s3", "AWS_REGION": "us-east-1",
         for _ in range(2):
             with case.assertRaises(ValueError):
                 storage.verified(version, expected)
+        listing = dict(Bucket=target["Bucket"], Prefix=target["Key"])
+        stub.add_response("list_object_versions", {
+            "Versions":[dict(Key=target["Key"],VersionId="one"),
+                        dict(Key=target["Key"]+"-other",VersionId="ignore")],
+            "DeleteMarkers":[dict(Key=target["Key"],VersionId="marker")]}, listing)
+        for value in ["one","marker"]:
+            stub.add_response("delete_object", {}, dict(target, VersionId=value))
+        store.delete(version)
+        stub.add_response("list_object_versions", {}, listing)
+        store.delete(version)
         stub.assert_no_pending_responses()
 
 import database

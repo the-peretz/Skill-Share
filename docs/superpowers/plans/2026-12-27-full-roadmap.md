@@ -32,14 +32,14 @@
 - [x] **14 · GitHub plugin mappings and republish.** Add destination allowlists and path validation, preview and audit, plus an idempotent explicit republish action for eligible releases. Recheck scope and version at delivery. Verify deduplication, outdated jobs and restricted releases in tests/connectors_smoke.py.
 - [x] **15 · Permanent deletion.** Add an administrator-only preview and exact-version confirmation in backend/marketplace.py and portal/src/catalog.tsx. Block concurrent activation, cancel pending work, revoke distribution, purge package bytes through backend/storage.py with retry and retain a minimal audit record. Verify in a disposable installation only with tests/marketplace_smoke.py.
 - [x] **16 · MCP parity.** Extend backend/mcp_server.py and docs/clients.md with authored skills, scoped evaluation and scan results, resource generation, repair/resubmit, skill-specific audit and confirmed admin deletion. Preserve author/reviewer separation. Test cross-scope denials in tests/distribution_smoke.py.
-- [ ] **17 · Installer and Homebrew.** Add scripts/install.sh, a Homebrew formula template and generation in scripts/release.py. Pin the downloaded wheel checksum, install in an isolated environment and verify version. Test in a temporary prefix with no host changes. Do not publish a tap during development.
+- [x] **17 · Installer and Homebrew.** Add scripts/install.sh, a Homebrew formula template and generation in scripts/release.py. Pin the downloaded wheel checksum, install in an isolated environment and verify version. Test in a temporary prefix with no host changes. Do not publish a tap during development.
 - [x] **18 · Built-in guides.** Add portal/src/guide.tsx with navigation to first setup, authoring, review, model configuration, identity, installation and troubleshooting. Test all internal links and permission-dependent actions in tests/browser_smoke.py.
 
 ## 1.0.0 · Hardening
 
 - [x] **19 · AWS Terraform stack.** Add deployment/terraform/stack/ for network, HTTPS load balancer, ECR, ECS API/web/scanner, migration task, private PostgreSQL, encrypted S3, secret references, logs, backups and alarms. Reuse the storage module where appropriate. Document DNS, certificate and image inputs, costs, rollback, restore and tear-down. Run terraform fmt -check -recursive and terraform init -backend=false then terraform validate. No cloud deployment.
 - [x] **20 · Upgrade and recovery.** In tests/recovery_smoke.py rehearse upgrades from 0.2.0, legacy membership backfill, key restore, interrupted delivery and database/package recovery. Document migration compatibility, rollback boundary and access reconciliation in docs/operations.md.
-- [ ] **21 · Final compatibility review.** Update docs/parity.md, docs/verification.md, SECURITY.md and README.md. Verify all bounded suites, dependency audits, protected configuration, complete CLI packaging, source ZIP and checksums. Record unsupported behavior and untested live providers. No upload, infrastructure apply, destructive live actions or release in this workstream.
+- [x] **21 · Final compatibility review.** Update docs/parity.md, docs/verification.md, SECURITY.md and README.md. Verify all bounded suites, dependency audits, protected configuration, complete CLI packaging, source ZIP and checksums. Record unsupported behavior and untested live providers. No upload, infrastructure apply, destructive live actions or release in this workstream.
 
 ## Verification commands
 
@@ -57,3 +57,9 @@ git diff --check
 ```
 
 The final clean-checkout run executes every tests/*_smoke.py sequentially, with the browser suite last. Require successful exits, no leaked credentials, no unowned test resources and a clean working tree. Record external validation separately.
+
+## Local verification record
+
+Implementation commit `9a1052c` passed the complete serial run with OAuthLib 4.0.1. All ten smoke suites passed. The connector and deployment suites passed again with additional assertions for reviewed content and version-specific S3 cleanup. Python unit discovery passed 14 tests, CLI checks passed five and the portal passed 12 tests, lint, type checking and the production build. Both dependency audits and the branch secret scan passed. Terraform formatting, two stack tests, backend-disabled initialization and validation passed using AWS provider 6.75.0. The local release build checked the source manifest, hashes, wheel and offline installer. Ruby syntax was checked separately.
+
+The checkboxes record implementation and local verification. No new release was published, and no cloud resources were provisioned. No live identity, gateway, messaging, GitHub export, third-party scanner, Homebrew installation or third-party MCP client was used. See [verification boundaries](../../verification.md).
