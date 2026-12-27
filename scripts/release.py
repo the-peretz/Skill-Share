@@ -8,7 +8,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = f"Skill-Share-{VERSION}/"
 OUTPUT = ROOT / "releases" / VERSION
@@ -36,7 +36,13 @@ def source_archive(commit, output, staging):
         if (set(files) != expected or len(files) != len(expected)
                 or archive.comment != commit.encode() or archive.testzip()):
             raise ValueError("Source archive failed manifest, commit or CRC verification")
-        for name in ("cli/pyproject.toml", "cli/skill_share.py", "LICENSE", "NOTICE"):
+        for name in ("deploy-aws.sh", "scripts/deploy_aws.py", "deployment/terraform/stack/guided.md",
+                     "deployment/terraform/stack/bootstrap.py", "deployment/terraform/stack/.terraform.lock.hcl"):
+            if not archive.read(PREFIX + name):
+                raise ValueError(f"Missing deployment input {name}")
+        if not (archive.getinfo(PREFIX + "deploy-aws.sh").external_attr >> 16) & 0o111:
+            raise ValueError("AWS installer must be executable")
+        for name in ("cli/CLI.md", "cli/pyproject.toml", "cli/skill_share.py", "LICENSE", "NOTICE"):
             (staging / Path(name).name).write_bytes(archive.read(PREFIX + name))
 
 

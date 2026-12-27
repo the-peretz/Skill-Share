@@ -19,7 +19,7 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 HOME = Path.home() / ".skill-share"
 CONFIG = HOME / "session.json"
 SKILLS = Path.home() / ".agents" / "skills"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 def origin(address):

@@ -1,0 +1,30 @@
+name: Publish verified CLI to PyPI
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/tags/v0.3.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify the released CLI against the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          wheel=skill_share-0.3.1-py3-none-any.whl
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "$wheel" -p SHA256SUMS
+          grep -F "  $wheel" SHA256SUMS | sha256sum --check --strict
+          gh api "repos/$GITHUB_REPOSITORY/contents/cli/skill_share.py?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > original.py
+          unzip -p "$wheel" skill_share.py | cmp original.py -
+          mkdir dist
+          mv "$wheel" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086

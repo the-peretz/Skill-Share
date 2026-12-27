@@ -50,7 +50,7 @@ registry=http://127.0.0.1:3000/api/registry/
 
 ## MCP
 
-A native client must complete the [device exchange](identity.md) with audience `mcp` and send the resulting bearer on every `POST /mcp` request. Use the same origin and `/#device` approval page. Revoke the bearer with `POST /api/logout`. Browser Origin headers are rejected. This implementation uses stateless Streamable HTTP with JSON responses, no server event stream, and no OAuth discovery. Clients requiring automatic OAuth need an adapter for the device exchange.
+Native clients may use [OAuth discovery and PKCE](oauth.md) when configured, or complete the [device exchange](identity.md) with audience `mcp` via `/#device`. Send the bearer on every `POST /mcp` request. Revoke it with `POST /api/logout`. Browser Origin headers are rejected. The server uses stateless Streamable HTTP with JSON responses and no server event stream.
 
 Send one JSON-RPC 2.0 object as application/json. Initialize using protocol 2025-06-18 or 2025-03-26, then send notifications/initialized. Notifications return HTTP 202. Use ping, tools/list, tools/call, resources/list, resources/templates/list and resources/read. Each `skill://<slug>` resource returns JSON containing the manifest and files. Tool text contains JSON on success. Check `isError` for execution failures.
 
@@ -118,4 +118,4 @@ An administrator with reviewer scope can call `skill_audit` with a slug. Deletio
 
 The release builder renders a pinned installer and Homebrew formula from the wheel checksum. Use only artifacts from a matching verified release. The source templates contain placeholders. The 0.2.0 public release predates these artifacts.
 
-Run `sh install.sh "$HOME/.local/share/skill-share/new" /path/to/wheel.whl` with a fresh prefix and the matching wheel. The installer checks the digest, creates a private virtual environment and verifies the CLI version. Omit the wheel path only when the matching GitHub release exists. Add the prefix's bin directory to PATH. The generated skill-share.rb is intended for review before publishing to a tap.
+Run `sh install.sh "$HOME/.local/share/skill-share/new" /path/to/wheel.whl` with a fresh prefix and the matching wheel. The installer checks the digest, creates a private virtual environment and verifies the CLI version. Omit the wheel path only when the matching GitHub release exists. Add the prefix's bin directory to PATH. Homebrew users can run `brew install the-peretz/tap/skill-share`.

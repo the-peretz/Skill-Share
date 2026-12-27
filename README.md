@@ -2,7 +2,7 @@
 
 Share AI skills inside your organization. Submit a folder of instructions and examples, review changes side by side, and publish only after the package passes scanning and model evaluation. Members can use the portal, CLI, npm registry or MCP to access approved releases.
 
-[Quick start](#run-locally) · [Deploy on AWS](#deploy-on-aws) · [LLM gateway](#connect-your-llm-gateway) · [Production deployment](deployment/README.md) · [Client guide](docs/clients.md)
+[Watch the demo](https://the-peretz.github.io/Skill-Share/#demo) · [Quick start](#run-locally) · [Deploy on AWS](#deploy-on-aws) · [LLM gateway](#connect-your-llm-gateway) · [Production deployment](deployment/README.md) · [Client guide](docs/clients.md)
 
 ![The Graphite catalog displaying four synthetic example skills](docs/images/catalog.png)
 
@@ -23,7 +23,7 @@ The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or
 
 ## Deploy on AWS
 
-For a **new AWS installation**, use the latest `main` branch. The v0.3.0 release archive predates the guided installer. Skip the local Compose steps above if you only want to deploy on AWS.
+For a **new AWS installation**, use the [v0.3.1 source ZIP](https://github.com/the-peretz/Skill-Share/releases/download/v0.3.1/Skill-Share-0.3.1-source.zip) or clone the repository. Skip the local Compose steps above if you only want to deploy on AWS.
 
 ### Preview offline
 
@@ -52,6 +52,18 @@ Before you begin, read the [AWS setup and recovery guide](deployment/terraform/s
 The installer provisions infrastructure, builds and pushes images to your ECR repositories, generates credentials, migrates PostgreSQL and checks service health over HTTPS. Retrieve the ten-minute setup token from the AWS Secrets Manager entry shown at completion. Open your portal, create the first administrator and [connect your LLM gateway](#connect-your-llm-gateway).
 
 The installer has been tested with simulated AWS services, local image builds and a disposable PostgreSQL database over TLS. Live AWS deployment remains unverified.
+
+## Install the command-line client
+
+After starting a server, install the CLI from the [Homebrew tap](https://github.com/the-peretz/homebrew-tap) or use the [verified release wheel](docs/clients.md#installer-artifacts).
+
+```sh
+brew install the-peretz/tap/skill-share
+skill-share --version
+skill-share login --origin http://127.0.0.1:3000
+```
+
+For a remote server, replace the local URL with your HTTPS portal origin.
 
 ## Connect your identity provider
 
@@ -124,6 +136,6 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 
 The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution. No private tenant data or model weights are included.
 
-## Workflows in 0.3.0
+## Workflows in 0.3.1
 
 Open **Guide** for setup and **Groups** to see department and team releases. Authors can save private drafts, import archives and review proposed test cases, supporting files and repairs. Administrators can configure notifications, review public sources and manage automatic installs. See [workflow coverage](docs/parity.md), [MCP OAuth](docs/oauth.md) and the [optional AWS stack](deployment/terraform/stack/README.md).

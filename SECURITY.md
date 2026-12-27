@@ -6,7 +6,7 @@ If you discover a security issue, contact your deployment administrator privatel
 
 Include the revision, affected configuration, expected and observed behavior, and a minimal synthetic reproduction. Maintainers should acknowledge receipt privately, isolate affected releases, coordinate a fix and publish remediation steps after affected operators have a path to update.
 
-Please report issues affecting the 0.3.0 preview or the main branch. Earlier development snapshots are unsupported.
+Please report issues affecting the 0.3.1 preview or the main branch. Earlier development snapshots are unsupported.
 
 ## Additional trust boundaries
 

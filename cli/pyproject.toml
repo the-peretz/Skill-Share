@@ -4,9 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skill-share"
-version = "0.3.0"
+version = "0.3.1"
 description = "Install verified releases from a Skill-Share deployment"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+readme = "CLI.md"
+
+[project.urls]
+Homepage = "https://the-peretz.github.io/Skill-Share/"
+Repository = "https://github.com/the-peretz/Skill-Share"
+Documentation = "https://github.com/the-peretz/Skill-Share/blob/main/docs/clients.md"
 
 [project.scripts]
 skill-share = "skill_share:main"
