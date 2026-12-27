@@ -10,12 +10,12 @@ for component in backend web postgres; do
   status=$(curl --silent --show-error --output "$body" --write-out '%{http_code}' \
     --header "Authorization: Bearer $token" \
     --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
-    "https://ghcr.io/v2/$name/manifests/0.1.0")
+    "https://ghcr.io/v2/$name/manifests/0.2.0")
   if [[ "$status" != 404 ]] || ! jq -e '
       (.errors | length > 0) and
       all(.errors[]; .code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")
     ' "$body" >/dev/null; then
-    echo "Cannot confirm ghcr.io/$name:0.1.0 is unused (HTTP $status)" >&2
+    echo "Cannot confirm ghcr.io/$name:0.2.0 is unused (HTTP $status)" >&2
     exit 1
   fi
 done
