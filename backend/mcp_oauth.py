@@ -48,7 +48,7 @@ def enabled():
 @router.get("/.well-known/oauth-protected-resource/mcp")
 async def protected():
     enabled()
-    return dict(resource=resource, authorization_servers=[origin], scopes_supported=scopes,
+    return dict(resource=resource, authorization_servers=[origin], scopes_supported=["mcp"],
                 bearer_methods_supported=["header"])
 
 

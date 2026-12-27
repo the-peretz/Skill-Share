@@ -64,12 +64,14 @@ def exercise():
         with res:
             assert res.status == status, (path, res.status, status)
             if path == "/mcp" and status == 401:
+                assert 'scope="mcp"' in res.headers["WWW-Authenticate"]
                 assert origin + "/.well-known/oauth-protected-resource/mcp" in res.headers["WWW-Authenticate"]
             if form:
                 assert res.headers["Cache-Control"] == "no-store"
             return json.load(res)
 
     call("/mcp", {}, status=401)
+    assert call("/.well-known/oauth-protected-resource/mcp")["scopes_supported"] == ["mcp"]
     assert call("/.well-known/oauth-protected-resource/mcp")["resource"] == resource
     assert call("/.well-known/oauth-authorization-server")["code_challenge_methods_supported"] == ["S256"]
     setup = compose("exec", "-T", "api", "python", "-m", "identity")

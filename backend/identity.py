@@ -143,7 +143,7 @@ async def authenticated(request: Request):
     headers = {}
     if registration and request.scope.get("path") == "/mcp":
         from distribution import PUBLIC_ORIGIN
-        headers["WWW-Authenticate"] = f'Bearer resource_metadata="{PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp"'
+        headers["WWW-Authenticate"] = f'Bearer scope="mcp", resource_metadata="{PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp"'
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "Bearer token required", headers=headers)

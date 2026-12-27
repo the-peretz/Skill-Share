@@ -97,11 +97,13 @@ An administrator or eligible department manager can assign a released department
 ## Preview client configuration
 
 ```sh
-skill-share --origin https://skills.example.org configure --marketplace OWNER/REPOSITORY
-skill-share --origin https://skills.example.org configure --marketplace OWNER/REPOSITORY --apply
+skill-share --origin https://skills.example.org configure --client-id desktop --callback-port 8123 --marketplace OWNER/REPOSITORY
+skill-share --origin https://skills.example.org configure --client-id desktop --callback-port 8123 --marketplace OWNER/REPOSITORY --apply
 skill-share configure --undo
 ```
 
 Omit the marketplace argument unless you have a trusted GitHub repository containing a Claude Code plugin marketplace. Preview lists the files that would change. Apply adds the HTTP MCP server to ~/.claude.json, optionally registers the marketplace in ~/.claude/settings.json, and scopes npm requests for @skill-share packages to the deployment in ~/.npmrc. The default npm registry stays unchanged. Configure [MCP OAuth](oauth.md) for the client first. For npm, supply a valid CLI bearer through the SKILL_SHARE_NPM_TOKEN environment variable using a secret manager. No token is embedded in the configuration. Run `npm pack @skill-share/meeting-summary@latest --ignore-scripts` to download an accessible release.
 
 Undo requires unchanged managed files. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets. Resolve conflicts manually before retrying.
+
+For [Claude Code OAuth](https://code.claude.com/docs/en/mcp), match both options to the [registered client](oauth.md). The example uses the exact callback `http://localhost:8123/callback`. Omit both options if OAuth is disabled.

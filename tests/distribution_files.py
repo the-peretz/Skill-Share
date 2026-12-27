@@ -74,6 +74,24 @@ class Distribution(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup("apply")
 
+    def test_registered_client_and_large_backup(self):
+        import json
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            files = [home / ".claude.json", home / ".npmrc"]
+            original = ['{"value":"' + 'x'*600000 + '"}', '#' + 'x'*600000]
+            for path, data in zip(files, original):
+                path.write_text(data)
+            args = (home, "https://skills.example.org", "apply")
+            with self.assertRaises(ValueError):
+                configure_clients(*args, client_id="demo")
+            configure_clients(*args, client_id="demo", callback_port=8123)
+            entry = json.loads(files[0].read_text())["mcpServers"]["skill-share"]
+            self.assertEqual(entry["oauth"], {"clientId":"demo", "callbackPort":8123})
+            configure_clients(home, "", "undo")
+            self.assertEqual([path.read_text() for path in files], original)
+
     def test_origin(self):
         from skill_share import origin
         for address in ("http://example.org", "https://u:p@example.org", "https://example.org/api",

@@ -206,7 +206,7 @@ def update(client, user, slug, action):
     return {"slug": slug, "action": action, "path": str(target)}
 
 
-def configure_clients(home, address, mode, marketplace=None):
+def configure_clients(home, address, mode, marketplace=None, client_id=None, callback_port=None):
     """Preview by default. Retain a private undo journal and refuse conflicting edits."""
     home = Path(home)
     root = home / ".skill-share"
@@ -218,7 +218,7 @@ def configure_clients(home, address, mode, marketplace=None):
             raise ValueError(f"Refusing linked configuration at {path}")
         if not path.exists():
             return None
-        if not path.is_file() or path.stat().st_size > 2**20:
+        if not path.is_file() or path.stat().st_size > (20 * 2**20 if path == journal else 2**20):
             raise ValueError(f"Unsupported configuration at {path}")
         return path.read_bytes().decode("utf-8")
 
@@ -266,6 +266,9 @@ def configure_clients(home, address, mode, marketplace=None):
         raise ValueError("Use a plain deployment hostname")
     if marketplace and not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*", marketplace):
         raise ValueError("Expected a GitHub marketplace owner/repository")
+    if client_id is not None or callback_port is not None:
+        if not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", client_id or "") or not 1 <= (callback_port or 0) <= 65535:
+            raise ValueError("Provide both a valid OAuth client ID and callback port")
     npm = base + "/api/registry/"
     snippet = ("@skill-share:registry=" + npm + "\n" +
                npm.split(":", 1)[1] + ":_authToken=${SKILL_SHARE_NPM_TOKEN}\n")
@@ -283,6 +286,8 @@ def configure_clients(home, address, mode, marketplace=None):
             key = "mcpServers" if i == 0 else "extraKnownMarketplaces"
             entry = ({"type": "http", "url": base + "/mcp"} if i == 0 else
                      {"source": {"source": "github", "repo": marketplace}})
+            if i == 0 and client_id:
+                entry["oauth"] = {"clientId": client_id, "callbackPort": callback_port}
             data = json.loads(before if before is not None else "{}")
             if not isinstance(data, dict) or not isinstance(data.setdefault(key, {}), dict):
                 raise ValueError(f"Unexpected client settings at {path}")
@@ -292,6 +297,8 @@ def configure_clients(home, address, mode, marketplace=None):
                 raise ValueError(f"Existing Skill-Share entry differs at {path}")
             data[key]["skill-share"] = entry
             after = json.dumps(data, indent=2) + "\n"
+        if len(after.encode()) > 2**20:
+            raise ValueError(f"Updated configuration too large at {path}")
         edits.append((i, before, after))
     if mode == "apply" and edits:
         if existing is not None:
@@ -318,7 +325,7 @@ def run(args):
             address = json.loads(CONFIG.read_text())["origin"]
         if not address:
             raise ValueError("Specify --origin or sign in first")
-        return configure_clients(Path.home(), address, "apply" if args.apply else "preview", args.marketplace)
+        return configure_clients(Path.home(), address, "apply" if args.apply else "preview", args.marketplace, args.client_id, args.callback_port)
     if command == "login":
         if not args.origin:
             raise ValueError("Specify --origin or SKILL_SHARE_ORIGIN")
@@ -364,6 +371,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     configure = commands.add_parser("configure", help="Preview Claude Code and scoped npm settings")
     configure.add_argument("--marketplace", metavar="OWNER/REPO")
+    configure.add_argument("--client-id")
+    configure.add_argument("--callback-port", type=int)
     apply_mode = configure.add_mutually_exclusive_group()
     apply_mode.add_argument("--apply", action="store_true")
     apply_mode.add_argument("--undo", action="store_true")

@@ -215,7 +215,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     subprocess.run(["npm", "pack", "@skill-share/summary@latest", "--ignore-scripts",
                     "--no-update-notifier", "--fetch-retries=0", "--cache", str(home / "scoped-cache")],
                    cwd=home, env={"PATH": os.environ["PATH"], "HOME": str(home),
-                                  "SKILL_SHARE_NPM_TOKEN": bearer, "npm_config_registry":origin+"/api/registry/"},
+                                  "SKILL_SHARE_NPM_TOKEN": bearer, "npm_config_registry":"http://127.0.0.1:1/"},
                    timeout=15, check=True, capture_output=True)
     with tarfile.open(home / "skill-share-summary-1.0.1.tgz") as archive:
         assert json.load(archive.extractfile("package/package.json"))["name"] == "@skill-share/summary"

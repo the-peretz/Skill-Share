@@ -5,7 +5,7 @@ Device tokens continue to work. OAuth is optional and supports one pre-registere
 ```dotenv
 PUBLIC_ORIGIN=https://skills.example.org
 MCP_OAUTH_CLIENT_ID=desktop
-MCP_OAUTH_REDIRECT_URI=http://127.0.0.1:8123/callback
+MCP_OAUTH_REDIRECT_URI=http://localhost:8123/callback
 ```
 
 Use a bare HTTPS portal origin and an exact HTTPS callback controlled by your client. HTTP is allowed only on localhost, 127.0.0.1 or [::1]. The callback must have a fixed port if it uses a nondefault port. Paths accept letters, digits, slashes and unreserved punctuation. Credentials, query strings and fragments are prohibited. Use a client ID of 1–128 ASCII letters, digits or unreserved punctuation. Remove both MCP settings to disable OAuth.
