@@ -194,3 +194,40 @@ export async function replaceCommunityFile(
     throw error;
   }
 }
+
+export async function readFolder(selected: File[]) {
+  if (!selected.length || selected.length > 64)
+    throw Error("Choose a folder with 1 to 64 files.");
+  if (selected.reduce((sum, file) => sum + file.size, 0) > 1024 * 1024)
+    throw Error("Choose a folder up to 1 MiB.");
+  const root = selected[0].webkitRelativePath.split("/")[0];
+  const files = [];
+  for (const file of selected) {
+    const [folder, ...parts] = file.webkitRelativePath.split("/");
+    const path = parts.join("/");
+    if (
+      !root ||
+      root !== folder ||
+      !path ||
+      path.length > 200 ||
+      parts.length > 8 ||
+      parts.some(
+        (part) =>
+          !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,79}$/.test(part) ||
+          part.endsWith(".") ||
+          /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
+      )
+    )
+      throw Error(
+        "Folder contains an unsupported path. Choose a skill folder without hidden or reserved names.",
+      );
+    const content = await readTextFile(file);
+    if (content.includes("\0")) throw Error("Choose only UTF-8 text files.");
+    files.push({ path, content });
+  }
+  buildPackage(files, []);
+  const main = files.findIndex((f) => f.path === "SKILL.md");
+  if (main < 0 || !files[main].content.trim())
+    throw Error("Choose a folder with a nonempty SKILL.md at its root.");
+  return [...files.splice(main, 1), ...files];
+}

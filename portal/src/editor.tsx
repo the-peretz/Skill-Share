@@ -4,12 +4,70 @@ import { ArrowRight, FileUp, Play, Plus, Trash2 } from "lucide-react";
 import {
   buildPackage,
   readTextFile,
+  readFolder,
   replaceCommunityFile,
   type Skill,
   type Inspection,
   type Workspace,
 } from "./model";
 import { ModelNotice, ModelDisclosure, Options, Title, useAction } from "./ui";
+
+type FileRow = { path: string; content: string };
+type Report = { checked: number; findings: Record<string, string[]> };
+function ScanPreview({
+  w,
+  files,
+  disabled,
+}: {
+  w: Workspace;
+  files: FileRow[];
+  disabled: boolean;
+}) {
+  const { run, busy, feedback } = useAction();
+  const [result, set] = useState<{ source: FileRow[]; report: Report }>();
+  const report = result?.source === files ? result.report : undefined;
+  return (
+    <div className="inset stack">
+      <p>
+        Scan the listed files on this server without saving a version or sending
+        them to a model. Review the files before uploading.
+      </p>
+      <button
+        type="button"
+        disabled={busy || disabled}
+        onClick={() =>
+          run(async () => {
+            set(undefined);
+            const report = await w.request<Report>("/scan", {
+              files: buildPackage(files, []).files,
+            });
+            if (report.checked !== files.length || !report.findings)
+              throw Error("Incomplete scan. Try again.");
+            set({ source: files, report });
+          })
+        }
+      >
+        {busy ? "Scanning…" : "Scan package"}
+      </button>
+      {feedback}
+      {report && (
+        <div role="status">
+          <p>
+            Checked {report.checked} files.{" "}
+            {Object.keys(report.findings).length
+              ? "Resolve these findings before submitting."
+              : "No static findings. Submission still requires checks and approval."}
+          </p>
+          {Object.entries(report.findings).map(([path, codes]) => (
+            <p key={path}>
+              <code>{path}</code> · {codes.join(", ")}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type Draft = { s: Skill; v: Inspection };
 export function Editor({
@@ -219,6 +277,30 @@ export function Editor({
             <h2>Package files</h2>
             <p>Up to 64 UTF-8 files, 256 KiB each and 1 MiB total.</p>
           </div>
+          {!community && (
+            <label>
+              Replace package from a folder
+              <input
+                type="file"
+                {...{ webkitdirectory: "" }}
+                multiple
+                disabled={upload.busy}
+                onChange={(e) => {
+                  const selected = Array.from(e.currentTarget.files ?? []);
+                  e.currentTarget.value = "";
+                  if (selected.length)
+                    upload.run(async () =>
+                      setFiles(await readFolder(selected)),
+                    );
+                }}
+              />
+              <span>
+                Choose a folder containing SKILL.md. Browsers may omit hidden
+                files and links. Use the offline scanner to check an entire
+                folder.
+              </span>
+            </label>
+          )}
           {!community && <Assistance w={w} apply={replaceInstructions} />}
           {files.map((file, i) => {
             function change(changes: Partial<typeof file>) {
@@ -290,6 +372,7 @@ export function Editor({
             <Plus />
             Add file
           </button>
+          <ScanPreview w={w} files={files} disabled={!!blocked} />
         </section>
         <section className="panel stack">
           <div>

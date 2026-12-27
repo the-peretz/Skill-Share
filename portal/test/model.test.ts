@@ -170,3 +170,29 @@ test("review requires a managed scope and every membership", () => {
   assert.equal(canReview(lead, global), false);
   assert.equal(canReview({ ...lead, is_admin: true }, global), true);
 });
+
+test("loads every selected file or rejects the entire folder", async () => {
+  const { readFolder } = await import("../src/model.ts");
+  function entry(path: string, body: string | Uint8Array = "ok") {
+    const file = new File([body], path.split("/").pop()!);
+    return Object.defineProperty(file, "webkitRelativePath", { value: path });
+  }
+  const main = entry("demo/SKILL.md");
+  const nested = entry("demo/docs/readme.md");
+  assert.deepEqual(await readFolder([nested, main]), [
+    { path: "SKILL.md", content: "ok" },
+    { path: "docs/readme.md", content: "ok" },
+  ]);
+  for (const files of [
+    [],
+    [nested],
+    [main, entry("other/test")],
+    [main, entry("demo/../secret")],
+    [main, entry("demo/.env")],
+    [main, entry("demo/skill.md")],
+    [main, entry("demo/data", new Uint8Array([255]))],
+    [main, entry("demo/data", "\0")],
+    [main, ...Array(64).fill(nested)],
+  ])
+    await assert.rejects(readFolder(files));
+});

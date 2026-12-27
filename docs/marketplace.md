@@ -50,14 +50,45 @@ owners and managers can retry failed or unavailable checks on the latest
 pending version. Both checks run again. A successful retry can release an
 already approved version immediately.
 
-The scanner runs on a private Compose network. It hashes each text file and
-looks for private key headers, shell download pipelines, eval or exec calls,
-a prompt override phrase, selected control characters and the antivirus
-test string. These are limited pattern checks with false positives and false
-negatives. They cannot establish that code is safe, find all secrets, or
-detect obfuscated instructions. Inspect every file before approval and use
-least privilege when running skills. Neither scanner nor evaluator executes
-the package. The worker rejects incomplete coverage and digest mismatches.
+### Scan before submitting
+
+On a POSIX system with Python 3.11 or newer, run the following from a trusted
+Skill-Share checkout. Supply a stable, local folder or exported repository tree.
+
+```sh
+python3 -I /trusted/path/backend/analyzer.py /path/to/skill-folder
+```
+
+The command runs offline, includes hidden entries (even `.git`), and requires
+no SKILL.md. It reports the file count and per-file rule codes in JSON. Exit
+0 means no findings, 1 means blocked, and 2 means incomplete. The same file
+count and byte limits apply. The traversal allows at most 512 entries, eight
+path components and 200 characters per relative path. Links, special files,
+unreadable entries, NUL bytes, invalid UTF-8 and exceeded limits stop the scan.
+
+In **Submit skill**, optionally choose **Replace package from a folder**.
+Review every listed file before selecting **Scan package**. Browsers can
+omit entries. Use the offline command for full folder coverage. The signed-in
+portal sends the current package to `POST /api/scan` as `{"files": {...}}`.
+The server checks the package on its private scanner network without saving a
+version or contacting a model. The result contains `checked` and a `findings`
+map. Editing the package clears the preview. Submission always runs fresh
+checks and still needs approval.
+
+The scanner hashes every file and checks for private keys, credential
+patterns, download pipelines, dynamic code, instruction overrides, selected
+control characters and the antivirus test string. Python files also undergo
+syntax tree inspection for process launches and dynamic calls, including
+simple import aliases. A `python-unverified` result means the parser failed
+or hit complexity limits (including 65,536 characters or 12,000 lexical
+matches). Simplify the file and check its syntax. Review flagged files in
+the version details, rotate exposed credentials and submit corrected content
+as a new version. Results include paths and rule codes, never matched lines.
+
+Static checks can miss secrets or unsafe instructions and can flag legitimate
+content. Inspect every file before approval and use least privilege when
+running skills. Neither scanner nor evaluator executes the package. The
+worker rejects malformed responses, incomplete coverage and digest mismatches.
 
 The API runs one database-backed worker per process. Jobs use a five-minute
 lease with a unique claim ID and up to three automatic attempts on transient

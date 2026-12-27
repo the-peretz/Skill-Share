@@ -30,20 +30,11 @@ class Case(identity.Input):
     contains: list[identity.Name] = Field(min_length=1, max_length=16)
 
 
-class Submission(identity.Input):
-    slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)
-    version: str = Field(pattern=r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$")
-    name: identity.Name
-    description: Text
-    team_id: UUID | None = None
-    department_id: UUID | None = None
+class Package(identity.Input):
     files: dict[str, str] = Field(min_length=1, max_length=64)
-    cases: list[Case] = Field(min_length=1, max_length=8)
 
     @model_validator(mode="after")
     def validate_package(self):
-        if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", self.slug):
-            raise ValueError("Reserved skill slug")
         if not self.files.get("SKILL.md", "").strip():
             raise ValueError("Provide SKILL.md")
         total = 0
@@ -64,6 +55,22 @@ class Submission(identity.Input):
             total += size
             if "\0" in content or size > 256 * 1024 or total > 1024 * 1024:
                 raise ValueError("Invalid file or package size")
+        return self
+
+
+class Submission(Package):
+    slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)
+    version: str = Field(pattern=r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$")
+    name: identity.Name
+    description: Text
+    team_id: UUID | None = None
+    department_id: UUID | None = None
+    cases: list[Case] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_slug(self):
+        if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", self.slug):
+            raise ValueError("Reserved skill slug")
         return self
 
 
@@ -225,6 +232,16 @@ async def latest(conn, slug):
     return (await query(conn, """
         SELECT * FROM skill_versions WHERE slug=:slug ORDER BY sequence DESC LIMIT 1
     """, slug=slug)).mappings().first()
+
+
+@router.post("/scan")
+async def preflight(body: Package, user=Depends(identity.current_user)):
+    try:
+        async with asyncio.timeout(30):
+            findings = await checks.scan(body.files, storage.manifest(body.files))
+    except Exception:
+        raise HTTPException(503, "Could not verify all files. Retry the scan.") from None
+    return {"checked": len(body.files), "findings": findings}
 
 
 @router.post("/skills")

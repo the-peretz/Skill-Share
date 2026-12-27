@@ -34,8 +34,10 @@ async def check(job, connection):
     try:
         files = await asyncio.to_thread(storage.verified, job.id, job.manifest)
         async with asyncio.timeout(30):
-            if not await checks.scan(files, job.manifest):
-                return "failed", "pending", [], "Static scan flagged package content"
+            findings = await checks.scan(files, job.manifest)
+            if findings:
+                details = [f"{path} ({', '.join(codes)})" for path, codes in findings.items()]
+                return "failed", "pending", [], "Static scan blocked " + ", ".join(details)
     except Exception:
         return "error", "pending", [], "Storage or scanner verification failed"
     if connection is not gateway.active:
@@ -75,7 +77,8 @@ async def process(job):
         if not row or not result:
             return
         scan, evaluation, results, reason = result
-        await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {reason}")
+        summary = "Static scan blocked package" if scan == "failed" else reason
+        await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {summary}")
         if "error" in result and job.attempts < 3:
             await query(conn, """
                 INSERT INTO skill_jobs (version_id, attempts, due)

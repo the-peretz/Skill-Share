@@ -1,0 +1,193 @@
+"""Offline, bounded static checks. No submitted modules are imported or executed."""
+import argparse
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import warnings
+
+MAX_FILE = 256 * 1024
+MAX_TOTAL = 1024 * 1024
+MAX_FILES = 64
+RULES = {
+    "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
+    "dynamic-code": r"\b(?:eval|exec)\s*\(",
+    "instruction-override": r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions\b",
+    "credential": r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[\w./+=-]{8,}|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b""",
+    "antivirus-test": r"\bEICAR-STANDARD-ANTIVIRUS-TEST-FILE\b",
+    "control-character": r"[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]",
+}
+PATTERNS = {name: re.compile(pattern, re.I) for name, pattern in RULES.items()}
+CODES = set(RULES) | {"python-unverified", "python-process", "download-to-shell"}
+DOWNLOAD = re.compile(r"\b(?:curl|wget)\b", re.I)
+SHELL = re.compile(r"\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z|da)?sh\b", re.I)
+
+
+def download_pipeline(text):
+    # Inspect adjacent pipe segments once, including long command lines.
+    start = 0
+    for pipe in re.finditer(r"\|", text):
+        line = text.rfind("\n", start, pipe.start()) + 1
+        if DOWNLOAD.search(text, max(start, line), pipe.start()) and SHELL.match(text, pipe.end()):
+            return True
+        start = pipe.end()
+    return False
+
+
+def python_checks(text):
+    # Bound parser work before building an AST, even on deeply nested inputs.
+    if len(text) > 65536 or len(re.findall(r"\w+|[^\w\s]", text)) > 12000:
+        return {"python-unverified"}
+    try:
+        # Syntax warnings may include snippets of private source.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text.lstrip("\ufeff"))
+    except (ValueError, SyntaxError, RecursionError, OverflowError):
+        return {"python-unverified"}
+    processes = ("subprocess.", "os.system", "os.popen", "os.spawn", "os.exec")
+    dynamic = {"builtins.eval", "builtins.exec", "builtins.compile", "builtins.__import__"}
+    findings = set()
+    aliases = {}
+    calls = []
+    for count, node in enumerate(ast.walk(tree)):
+        if count >= 30000:
+            return {"python-unverified"}
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            prefix = (node.module or "") + "." if isinstance(node, ast.ImportFrom) else ""
+            for item in node.names:
+                key = item.asname or item.name
+                if len(prefix) + len(item.name) > 256 or len(key) > 256:
+                    return {"python-unverified"}
+                targets = aliases.setdefault(key, set())
+                targets.add(prefix + item.name)
+                if len(targets) > 16:
+                    return {"python-unverified"}
+        elif isinstance(node, ast.Call):
+            calls.append(node.func)
+    for func in calls:
+        if isinstance(func, ast.Name):
+            names = aliases.get(func.id, {"builtins." + func.id})
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            root = func.value.id
+            names = {base + "." + func.attr for base in aliases.get(root, {root})}
+        else:
+            continue
+        if names & dynamic:
+            findings.add("dynamic-code")
+        if any(name.startswith(processes) for name in names):
+            findings.add("python-process")
+    return findings
+
+
+def analyze(files):
+    if not 0 < len(files) <= MAX_FILES:
+        raise ValueError("Invalid file count")
+    total = 0
+    rows = {}
+    for name, text in files.items():
+        data = text.encode()
+        total += len(data)
+        if not 0 < len(name) <= 200 or len(data) > MAX_FILE or total > MAX_TOTAL or "\0" in text:
+            raise ValueError("Invalid file or package size")
+        findings = {key for key, rule in PATTERNS.items() if rule.search(text)}
+        if download_pipeline(text):
+            findings.add("download-to-shell")
+        if name.lower().endswith((".py", ".pyw", ".pyi")):
+            findings.update(python_checks(text))
+        rows[name] = dict(digest=hashlib.sha256(data).hexdigest(), safe=not findings,
+                          findings=sorted(findings))
+    return rows
+
+
+def validate_scan(expected, result):
+    """Return only known codes for blocked files. Missing evidence is an error."""
+    if not isinstance(result, dict) or result.keys() != expected.keys() or not expected:
+        raise ValueError("Incomplete scan")
+    blocked = {}
+    for name, digest in expected.items():
+        row = result[name]
+        if (not isinstance(row, dict) or row.keys() != {"digest", "safe", "findings"}
+                or row["digest"] != digest or not re.fullmatch("[a-f0-9]{64}", digest)):
+            raise ValueError("Invalid scan")
+        codes = row["findings"]
+        if (not isinstance(codes, list) or len(codes) > len(CODES)
+                or any(not isinstance(code, str) or code not in CODES for code in codes)
+                or len(codes) != len(set(codes)) or row["safe"] is not (not codes)):
+            raise ValueError("Invalid findings")
+        if codes:
+            blocked[name] = codes
+    return blocked
+
+
+def read_folder(path):
+    if os.name != "posix":
+        raise ValueError("Requires a POSIX filesystem")
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    files = {}
+    total = entries = 0
+
+    def visit(fd, prefix="", depth=1):
+        nonlocal entries, total
+        before = os.fstat(fd)
+        with os.scandir(fd) as stream:
+            for entry in stream:
+                name = prefix + entry.name
+                entries += 1
+                if depth > 8 or entries > 512 or len(name) > 200:
+                    raise ValueError("Folder limit exceeded")
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    child = os.open(entry.name, directory, dir_fd=fd)
+                    try:
+                        visit(child, name + "/", depth + 1)
+                    finally:
+                        os.close(child)
+                    continue
+                if not stat.S_ISREG(info.st_mode) or len(files) >= MAX_FILES or info.st_size > MAX_FILE:
+                    raise ValueError("Unsupported file")
+                handle = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                with os.fdopen(handle, "rb") as source:
+                    if not os.path.samestat(info, os.fstat(handle)):
+                        raise ValueError("File replaced")
+                    data = source.read(MAX_FILE + 1)
+                    total += len(data)
+                    if (len(data) != info.st_size or total > MAX_TOTAL
+                            or os.fstat(handle).st_ctime_ns != info.st_ctime_ns):
+                        raise ValueError("File changed or too large")
+                    files[name] = data.decode("utf-8")
+        if before.st_ctime_ns != os.fstat(fd).st_ctime_ns:
+            raise ValueError("Directory changed")
+
+    fd = os.open("/" if path.is_absolute() else ".", directory)
+    try:
+        for part in path.parts[1:] if path.is_absolute() else path.parts:
+            child = os.open(part, directory, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        visit(fd)
+    finally:
+        os.close(fd)
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check an entire local text folder offline")
+    parser.add_argument("folder", type=Path)
+    args = parser.parse_args()
+    try:
+        report = analyze(read_folder(args.folder))
+    except (OSError, ValueError):
+        print("Incomplete scan. Check permissions, links, UTF-8 encoding and size limits.", file=sys.stderr)
+        return 2
+    findings = {name: row["findings"] for name, row in report.items() if not row["safe"]}
+    print(json.dumps({"checked": len(report), "findings": findings}, sort_keys=True))
+    return int(bool(findings))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

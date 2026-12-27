@@ -1,9 +1,9 @@
 """Check malformed scanner responses inside the disposable API container."""
 from checks import validate_scan
 
-manifest = {"SKILL.md": "abc", "other": "def"}
-good = {p: {"digest": digest, "safe": True} for p, digest in manifest.items()}
-assert validate_scan(manifest, good)
+manifest = {"SKILL.md": "a" * 64, "other": "d" * 64}
+good = {p: {"digest": digest, "safe": True, "findings": []} for p, digest in manifest.items()}
+assert validate_scan(manifest, good) == {}
 for invalid in (None, {}, {"SKILL.md": good["SKILL.md"]},
                 dict(good, other={"digest": "abc", "safe": True}),
                 dict(good, other={"digest": "def", "safe": 1})):
@@ -54,7 +54,7 @@ async def changed_gateway():
 
     with patch.object(gateway, "active", original), patch.object(gateway, "complete", generate), \
             patch.object(worker.storage, "verified", return_value={"SKILL.md": "demo"}), \
-            patch.object(worker.checks, "scan", return_value=True):
+            patch.object(worker.checks, "scan", return_value={}):
         assert (await worker.check(job, original))[:3] == ("passed", "error", [])
 
 

@@ -3,12 +3,20 @@ import asyncio
 import json
 import urllib.request
 
+from analyzer import validate_scan
 import gateway
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate scan evidence")
+    return fields
 
 
 def post(url, data):
@@ -19,17 +27,9 @@ def post(url, data):
         raw = response.read(65537)
         if response.status != 200 or len(raw) > 65536:
             raise ValueError("Invalid response")
-        return json.loads(raw)
-
-
-def validate_scan(expected, result):
-    if not isinstance(result, dict) or result.keys() != expected.keys() or not expected:
-        raise ValueError("Incomplete scan")
-    for name, digest in expected.items():
-        row = result[name]
-        if row.get("digest") != digest or type(row.get("safe")) is not bool:
-            raise ValueError("Invalid scan")
-    return all(row["safe"] for row in result.values())
+        if response.length not in (0, None):
+            raise ValueError("Truncated scan response")
+        return json.loads(raw, object_pairs_hook=unique_fields)
 
 
 async def scan(files, expected):

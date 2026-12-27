@@ -414,6 +414,12 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         ))}
       </div>
       {v.reason && <p>{v.reason}</p>}
+      {v.scan === "failed" && (
+        <p>
+          Review the flagged files, remove unsafe content and submit a new
+          version. Rotate any exposed credentials.
+        </p>
+      )}
       {current && v.decision !== "approved" && v.approval_blocked && (
         <p role="status">{v.approval_blocked}</p>
       )}
