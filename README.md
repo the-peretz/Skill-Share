@@ -23,7 +23,22 @@ The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or
 2. Open **Submit skill**, choose a name and a unique slug, and upload the [example SKILL.md](examples/meeting-summary/SKILL.md). Add the inputs and expected phrases from [cases.json](examples/meeting-summary/cases.json).
 3. Inspect the package in **Review queue**. Scanning runs locally. Without a model, evaluation is unavailable and the version stays pending. [Configure a model](docs/local-model.md) and retry the checks.
 4. Approve the exact version after reviewing it. A release needs approval, a complete successful scan and a passing result for every case. A new version goes through its own checks. A failed update leaves the previous release available.
-5. Open the released skill in **Discover** and download the ZIP. Inspect it before use. The built-in scanner checks a limited set of text patterns and cannot establish that arbitrary instructions are safe.
+5. Open the released skill in **Discover** and download the ZIP or add it to **My installs** for CLI sync. Inspect it before use. The built-in scanner checks a limited set of text patterns and cannot establish that arbitrary instructions are safe.
+
+## Install with the CLI
+
+Use Python 3.10 or later on macOS or Linux. Approve the device code from the same deployment.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install ./cli
+skill-share login --origin http://127.0.0.1:3000
+skill-share list
+skill-share sync
+```
+
+See the [client guide](docs/clients.md) for install paths, local change protection, npm packages and MCP tools.
 
 ## Operate the stack
 
