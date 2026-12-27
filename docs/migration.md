@@ -1,6 +1,6 @@
 # Skill-Share migration inventory
 
-The foundation inventory covers 362 tracked files at a fixed revision. It contains metadata only. No application code has been imported. This repository does not yet run a marketplace.
+The foundation inventory covers 362 tracked files at a fixed revision. It contains metadata only. No application code has been imported. The independently written [local runtime](../README.md) starts FastAPI and PostgreSQL 16 with Docker Compose. It provides health checks and stores an installation ID through a transactional Alembic migration. Marketplace features are still planned.
 
 | Area | Review for reuse | Replace | Exclude |
 | --- | ---: | ---: | ---: |
@@ -33,4 +33,4 @@ Apache 2.0 is the intended project license. No top-level license or notice was f
 
 ## Next milestone
 
-Start with a Compose integration test for PostgreSQL and API readiness, then add migrations and persistent configuration. Verify a clean restart before connecting setup, local storage and the worker. The first end-to-end publication test will use a synthetic skill, a local scanner and a configured local model.
+The Compose smoke test verifies a clean start, installation ID persistence across container recreation, and readiness during schema and database outages. Next, restore a backup into a fresh database and verify that a failed migration rolls back and prevents readiness. Then add single-use administrator setup, local storage and background workers. The first end-to-end publication test will use a synthetic skill, a local scanner and a configured local model.
