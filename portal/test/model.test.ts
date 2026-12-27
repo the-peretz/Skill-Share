@@ -6,6 +6,8 @@ import {
   buildPackage,
   api,
   type Skill,
+  canReview,
+  type User,
 } from "../src/model.ts";
 
 const skills = [
@@ -140,4 +142,31 @@ test("failed community replacements clear stale content and require another vali
     await replaceCommunityFile(picker, update);
     assert.equal(content, "new instructions");
   }
+});
+
+test("review requires a managed scope and every membership", () => {
+  const user: User = {
+    id: "owner",
+    name: "Owner",
+    email: "owner@example.org",
+    active: true,
+    is_admin: false,
+    team_ids: ["t", "other"],
+    department_id: "d",
+    managed_team_ids: ["t"],
+    managed_department_id: null,
+  };
+  const skill = { ...skills[0], department_id: "d", owner_id: user.id };
+  assert.equal(canReview(user, skill), true);
+  assert.equal(canReview(user, { ...skill, team_id: "other" }), false);
+  assert.equal(
+    canReview(user, { ...skill, department_id: "elsewhere" }),
+    false,
+  );
+  const lead = { ...user, managed_team_ids: [], managed_department_id: "d" };
+  assert.equal(canReview(lead, skill), true);
+  assert.equal(canReview(lead, { ...skill, team_id: "absent" }), false);
+  const global = { ...skill, team_id: null, department_id: null };
+  assert.equal(canReview(lead, global), false);
+  assert.equal(canReview({ ...lead, is_admin: true }, global), true);
 });

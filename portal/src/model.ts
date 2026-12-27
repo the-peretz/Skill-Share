@@ -7,6 +7,8 @@ export interface User extends Group {
   is_admin: boolean;
   active: boolean;
   team_ids: string[];
+  managed_team_ids: string[];
+  managed_department_id: string | null;
   department_id: string | null;
 }
 export interface Session {
@@ -39,6 +41,25 @@ export interface Skill {
   released: Version | null;
   install_count?: number;
 }
+export function role(user: User) {
+  if (user.is_admin) return "Administrator";
+  return user.managed_team_ids.length || user.managed_department_id
+    ? "Manager"
+    : "Member";
+}
+
+export function canReview(user: User, skill: Skill) {
+  const { team_id, department_id } = skill;
+  return (
+    user.is_admin ||
+    ((!team_id || user.team_ids.includes(team_id)) &&
+      (!department_id || user.department_id === department_id) &&
+      ((team_id !== null && user.managed_team_ids.includes(team_id)) ||
+        (department_id !== null &&
+          department_id === user.managed_department_id)))
+  );
+}
+
 export interface Detail extends Skill {
   versions: Version[];
 }

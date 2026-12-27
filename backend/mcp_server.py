@@ -90,8 +90,8 @@ async def workflow(user, name, args):
     if name not in permissions(user):
         raise HTTPException(403, "MCP permission required")
     body = WORKFLOWS[name][1].model_validate(args)
-    # Author grants never delegate an administrator's cross-owner writes.
-    author = dict(user, is_admin=False)
+    # Keep portal manager and administrator powers out of MCP author grants.
+    author = dict(user, is_admin=False, managed_team_ids=[], managed_department_id=None)
     if name == "submit":
         return await marketplace.submit(body, author)
     if name == "retry":

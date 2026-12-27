@@ -2,7 +2,7 @@ import { deviceApproval } from "./device";
 import { IdentityLink } from "./federation";
 import { useState } from "react";
 import { Check, Plus } from "lucide-react";
-import type { User, Workspace } from "./model";
+import { role, type User, type Workspace } from "./model";
 import { Options, Refresh, Resource, Title, useAction } from "./ui";
 type Props = { w: Workspace };
 export function Account({ w }: { w: Workspace }) {
@@ -12,7 +12,7 @@ export function Account({ w }: { w: Workspace }) {
       <Title title="My account" description={u.email} />
       <section className="panel stack">
         <h2>{u.name}</h2>
-        <strong>{u.is_admin ? "Administrator" : "Member"}</strong>
+        <strong>{role(u)}</strong>
         <p>
           Department ·{" "}
           {w.departments.find((d) => d.id === u.department_id)?.name ||
@@ -25,6 +25,21 @@ export function Account({ w }: { w: Workspace }) {
             .map((t) => t.name)
             .join(", ") || "Unassigned"}
         </p>
+        {u.managed_department_id && (
+          <p>
+            Manages department ·{" "}
+            {w.departments.find((d) => d.id === u.managed_department_id)?.name}
+          </p>
+        )}
+        {u.managed_team_ids.length > 0 && (
+          <p>
+            Manages teams ·{" "}
+            {w.teams
+              .filter((t) => u.managed_team_ids.includes(t.id))
+              .map((t) => t.name)
+              .join(", ")}
+          </p>
+        )}
         <a className="button" href="#device">
           Authorize device
         </a>
@@ -173,12 +188,16 @@ function Member({
 }: Props & { user?: User; close: () => void }) {
   const { run, busy, feedback } = useAction();
   const self = user?.id === w.user.id;
+  const [department, setDepartment] = useState(user?.department_id ?? "");
+  const [teams, setTeams] = useState(user?.team_ids ?? []);
   async function submit(data: FormData) {
     const fields = {
       name: data.get("name"),
       email: data.get("email"),
       department_id: data.get("department_id") || null,
-      team_ids: data.getAll("team_ids"),
+      team_ids: data.getAll("team_ids").sort(),
+      managed_team_ids: data.getAll("managed_team_ids").sort(),
+      managed_department_id: data.has("manage_department") ? department : null,
       active: self || data.has("active"),
       is_admin: self || data.has("is_admin"),
       ...(data.get("password") ? { password: data.get("password") } : {}),
@@ -240,7 +259,11 @@ function Member({
       </label>
       <label>
         Department
-        <select name="department_id" defaultValue={user?.department_id ?? ""}>
+        <select
+          name="department_id"
+          value={department}
+          onChange={(e) => setDepartment(e.target.value)}
+        >
           <option value="">Unassigned</option>
           <Options groups={w.departments} />
         </select>
@@ -254,12 +277,50 @@ function Member({
                   type="checkbox"
                   name="team_ids"
                   value={t.id}
-                  defaultChecked={user?.team_ids.includes(t.id)}
+                  checked={teams.includes(t.id)}
+                  onChange={(e) =>
+                    setTeams(
+                      e.target.checked
+                        ? [...teams, t.id]
+                        : teams.filter((id) => id !== t.id),
+                    )
+                  }
                 />
                 {t.name}
               </label>
             ))
           : "No teams created yet."}
+      </div>
+      <h3>Skill management</h3>
+      <p>
+        Managers can update skills, retry checks and review submissions in the
+        selected groups.
+      </p>
+      <div className="row">
+        {!department && !teams.length && "Select a department or team first."}
+        {department && (
+          <label key={department} className="row">
+            <input
+              type="checkbox"
+              name="manage_department"
+              defaultChecked={department === user?.managed_department_id}
+            />
+            Department · {w.departments.find((d) => d.id === department)?.name}
+          </label>
+        )}
+        {w.teams
+          .filter((t) => teams.includes(t.id))
+          .map((t) => (
+            <label className="row" key={t.id}>
+              <input
+                type="checkbox"
+                name="managed_team_ids"
+                value={t.id}
+                defaultChecked={user?.managed_team_ids.includes(t.id)}
+              />
+              Team · {t.name}
+            </label>
+          ))}
       </div>
       <h3>Permissions</h3>
       <div className="row">
@@ -336,13 +397,7 @@ export function Admin({ w }: Props) {
                       <p>{u.email}</p>
                     </div>
                     <div className="row">
-                      <code>
-                        {u.active
-                          ? u.is_admin
-                            ? "Administrator"
-                            : "Member"
-                          : "Disabled"}
-                      </code>
+                      <code>{u.active ? role(u) : "Disabled"}</code>
                       <button
                         aria-label={"Edit " + u.name}
                         onClick={() => set(u)}

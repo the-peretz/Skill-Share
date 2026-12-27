@@ -14,13 +14,89 @@ from runtime_smoke import ROOT, PROJECT, HTTP, check_ready, compose, shutdown, s
 fixture = ("-f", "tests/fixture.yaml")
 
 
+def managers(call, admin, owner, body, first):
+    team, dept = body["team_id"], body["department_id"]
+    credentials = dict(email="lead@example.org", password="sample password")
+    grants = dict(managed_team_ids=[team], managed_department_id=dept)
+    lead = call("users", admin, dict(name="Lead", **credentials, team_ids=[team],
+                                     department_id=dept, **grants))
+    path = "users/" + lead["id"]
+
+    def change(status=200, **fields):
+        return call(path, admin, fields, status, method="PATCH")
+
+    def login():
+        return call("login", body=credentials)["token"]
+
+    manager = login()
+    assert call("me", manager) == lead and not lead["is_admin"]
+    assert all(lead[key] == value for key, value in grants.items())
+    call("users", manager, status=403)
+    call("audit", manager, status=403)
+    call(path, manager, {"is_admin": True}, 403, method="PATCH")
+    approve = {"decision": "approved"}
+    assert call(first, manager)["files"] == body["files"]
+    assert call(first + "/review", manager, approve)["status"] == "pending"
+    call(first + "/retry", manager, {})
+    update = dict(body, version="1.1.0")
+    for audience, scopes in (("cli", []), ("mcp", ["author"])):
+        code = call("device", body=dict(audience=audience))
+        call("device/approve", manager, dict(audience=audience, user_code=code["user_code"], scopes=scopes))
+        client = call("device/token", body=dict(audience=audience, device_code=code["device_code"]))["token"]
+        call(first + "/review", client, approve, 403)
+        if audience == "cli":
+            call(first, client, status=404)
+        else:
+            ref = dict(slug=body["slug"], version_id=first.split("/")[-1])
+            for tool, args in (("inspect", ref), ("submit", update), ("retry", ref)):
+                result = call("/mcp", client, dict(jsonrpc="2.0", id=1, method="tools/call",
+                                                   params=dict(name=tool, arguments=args)))
+                assert result["result"]["isError"]
+
+    def draft(slug, team_id, department_id):
+        payload = dict(body, slug=slug, team_id=team_id, department_id=department_id)
+        vid = call("skills", owner, payload)["id"]
+        return "skills/" + slug + "/versions/" + vid, dict(payload, version="1.1.0")
+
+    global_path, public = draft("public", None, None)
+    team_path, scoped = draft("team", team, None)
+    dept_path, _ = draft("department", None, dept)
+    call(global_path, manager, status=404)
+    call(global_path + "/review", manager, approve, 403)
+    call("skills", manager, public, 403)
+    assert call(dept_path + "/review", manager, approve)["decision"] == "approved"
+    call("skills", manager, scoped)
+    change(department_id=None)
+    call("me", manager, status=401)
+    manager = login()
+    assert call("me", manager)["managed_department_id"] is None
+    call(first, manager, status=404)
+    call(first + "/review", manager, approve, 404)
+    call("skills", manager, update, 403)
+    change(422, managed_department_id=dept)
+    change(department_id=dept)
+    manager = login()
+    call(dept_path, manager, status=404)
+    assert call(first, manager)["decision"] == "approved"
+    assert {s["slug"] for s in call("skills", manager)} == {"team", "summary"}
+    change(team_ids=[])
+    change(422, managed_team_ids=[team])
+    assert change(team_ids=[team])["managed_team_ids"] == []
+    manager = login()
+    call(team_path, manager, status=404)
+    call(first + "/retry", manager, {}, 403)
+    call(first + "/review", manager, approve, 403)
+    call("skills", manager, update, 403)
+
+
 def exercise():
     origin = check_ready()
     compose("exec", "-T", "api", "python", "-c", (ROOT / "tests/check_contract.py").read_text())
 
-    def call(path, token=None, body=None, status=200):
-        req = Request(f"http://{origin}/api/{path}", json.dumps(body).encode() if body is not None else None,
-                      {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    def call(path, token=None, body=None, status=200, method=None):
+        url = path if path.startswith("/") else "/api/" + path
+        req = Request(f"http://{origin}{url}", json.dumps(body).encode() if body is not None else None,
+                      {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method=method)
         try:
             response = HTTP.open(req, timeout=10)
         except HTTPError as error:
@@ -84,8 +160,9 @@ def exercise():
     call(slug, cli, status=404)
     approve = {"decision": "approved"}
     call(first + "/review", owner, approve, 403)
-    call(first + "/review", admin, approve)
     wait(first, scan="passed", evaluation="unavailable", status="pending")
+    managers(call, admin, owner, body, first)
+    wait(first, evaluation="unavailable")
     assert not call("skills", reader)
     call(slug + "/download", owner, status=404)
     compose(*fixture, "up", "--wait", "--wait-timeout", "60", "model", "api", timeout=90)

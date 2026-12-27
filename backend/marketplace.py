@@ -81,6 +81,14 @@ def in_scope(user, team, department):
     )
 
 
+def can_review(user, skill):
+    return user["is_admin"] or (
+        in_scope(user, skill.team_id, skill.department_id)
+        and (str(skill.team_id) in user["managed_team_ids"]
+             or str(skill.department_id) == user["managed_department_id"])
+    )
+
+
 def version_info(row):
     result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason", "case_results")}
     return dict(result, id=str(row["id"]), created_at=row["created_at"].isoformat())
@@ -99,9 +107,12 @@ async def catalog(user, released_only=False, slug=None):
                 (s.team_id IS NULL OR EXISTS (SELECT 1 FROM user_teams t
                   WHERE t.user_id=:uid AND t.team_id=s.team_id))
                 AND (s.department_id IS NULL OR s.department_id=:department)
-            )) AND (v.status='released' OR (:drafts AND (:admin OR s.owner_id=:uid)))
+            )) AND (v.status='released' OR (:drafts AND (:admin OR s.owner_id=:uid
+                OR s.team_id = ANY(CAST(:managed AS uuid[]))
+                OR s.department_id=:managed_department)))
         """ + (" AND s.slug=:slug" if slug is not None else "") + " ORDER BY v.sequence DESC",
                            admin=user["is_admin"], uid=user["id"], department=user["department_id"],
+                           managed=user["managed_team_ids"], managed_department=user["managed_department_id"],
                            drafts=not released_only, slug=slug)
     skills = {}
     for row in rows.mappings():
@@ -208,8 +219,8 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
             """, slug=body.slug, owner=user["id"], team=body.team_id, dept=body.department_id)
             skill = await lock_skill(conn, body.slug)
             if (not in_scope(user, skill.team_id, skill.department_id)
-                    or not (user["is_admin"] or str(skill.owner_id) == user["id"])):
-                raise HTTPException(403, "Owner or administrator required")
+                    or not (can_review(user, skill) or str(skill.owner_id) == user["id"])):
+                raise HTTPException(403, "Owner, manager or administrator required")
             if (skill.team_id, skill.department_id) != (body.team_id, body.department_id):
                 raise HTTPException(409, "Scope is fixed for this skill")
             result = await query(conn, """
@@ -256,12 +267,12 @@ async def activate(conn, slug, vid):
         await audit(conn, None, action, str(vid))
 
 
-async def pending(conn, slug, vid, user):
+async def pending(conn, slug, vid, user, *, reviewing=False):
     skill = await lock_skill(conn, slug)
     if not skill or not in_scope(user, skill.team_id, skill.department_id):
         raise HTTPException(404, "Skill unavailable")
-    if not user["is_admin"] and str(skill.owner_id) != user["id"]:
-        raise HTTPException(403, "Owner or administrator required")
+    if not can_review(user, skill) and (reviewing or str(skill.owner_id) != user["id"]):
+        raise HTTPException(403, "Insufficient skill permissions")
     row = await latest(conn, slug)
     if row["id"] != vid or row["status"] != "pending":
         raise HTTPException(409, "Version no longer current and pending")
@@ -269,9 +280,9 @@ async def pending(conn, slug, vid, user):
 
 
 @router.post("/skills/{slug}/versions/{vid}/review")
-async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.admin)):
+async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.current_user)):
     async with engine.begin() as conn:
-        await pending(conn, slug, vid, user)
+        await pending(conn, slug, vid, user, reviewing=True)
         await query(conn, """
             UPDATE skill_versions SET decision=:decision, status=:status WHERE id=:id
         """, id=vid, decision=body.decision, status="rejected" if body.decision == "rejected" else "pending")

@@ -3,7 +3,7 @@
 Start Compose and complete [local setup](identity.md). Submit the example in
 [the API guide](http.md). Use the contents of SKILL.md as the main file and
 the array from cases.json as the cases. Each new version gets a fresh review.
-An administrator can approve before or after checks run. Rejection is final for
+An administrator or [manager within scope](identity.md#team-and-department-managers) can approve before or after checks run. Rejection is final for
 that version. A newer submission supersedes pending versions, including approved
 ones whose checks are in flight. Recency follows submission order. The last
 release stays available while another submission is under review.
@@ -37,8 +37,8 @@ answers. Review the test cases and the package manually.
 Use 1–64 UTF-8 text files, up to 256 KiB each and 1 MiB total. Use short
 ASCII path components with letters, digits, hyphens, underscores or internal
 dots. A nonempty SKILL.md is required. Provide 1–8 cases, each with a
-nonblank input and 1–16 nonblank expectations. Only administrators and the
-owner within scope can retry failed or unavailable checks on the latest
+nonblank input and 1–16 nonblank expectations. Administrators and in-scope
+owners and managers can retry failed or unavailable checks on the latest
 pending version. Both checks run again. A successful retry can release an
 already approved version immediately.
 
@@ -68,7 +68,7 @@ Restore affected files from a trusted backup.
 Use `await marketplace.catalog(user, released_only=True)` for release
 metadata and `await marketplace.read_release(user, slug)` for a tuple of
 manifest and verified text files. Both accept the user dictionary from the
-appropriate identity dependency. Portal owners and administrators have a
+appropriate identity dependency. Portal owners, managers and administrators have a
 separate draft view. Team and department restrictions both apply when set.
 Administrators have organization-wide access. Scope stays fixed across
 versions.

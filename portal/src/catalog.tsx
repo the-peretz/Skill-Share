@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   filterSkills,
+  canReview,
   type Workspace,
   type Skill,
   type Inspection,
@@ -62,7 +63,12 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
     [sort, order] = useState("recent");
   const discover = mode === "discover",
     review = mode === "review";
-  const list = filterSkills(skills, query, team, review ? "pending" : status);
+  const list = filterSkills(
+    review ? skills.filter((s) => canReview(w.user, s)) : skills,
+    query,
+    team,
+    review ? "pending" : status,
+  );
   if (sort === "popular")
     list.sort((a, b) => (b.install_count ?? 0) - (a.install_count ?? 0));
   if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name));
@@ -228,8 +234,8 @@ export function SkillPage({
   return (
     <Resource load={() => w.request<Detail>(path)}>
       {(s) =>
-        edit && !w.user.is_admin && s.owner_id !== w.user.id ? (
-          <p role="alert">Owner or administrator access required.</p>
+        edit && !canReview(w.user, s) && s.owner_id !== w.user.id ? (
+          <p role="alert">Owner, manager or administrator access required.</p>
         ) : edit ? (
           <Resource
             load={() =>
@@ -327,7 +333,7 @@ function Details({ w, s }: { w: Workspace; s: Detail }) {
       </a>
       <Title title={s.name}>
         <Refresh refresh={w.refresh} />
-        {(w.user.is_admin || s.owner_id === w.user.id) && (
+        {(canReview(w.user, s) || s.owner_id === w.user.id) && (
           <a className="button" href={"#edit/" + s.slug}>
             <Plus />
             New version
@@ -446,7 +452,7 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
       ))}
       {current && (
         <div className="row">
-          {w.user.is_admin && (
+          {canReview(w.user, s) && (
             <>
               {v.decision !== "approved" && (
                 <button

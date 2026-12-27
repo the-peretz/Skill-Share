@@ -28,6 +28,16 @@ All paths below use the `/api` prefix. Send JSON request bodies. Setup and login
 
 A user has `id`, `email`, `name`, `is_admin` (default false), `active` (default true), `team_ids` (default empty list) and `department_id` (default null). UUIDs are strings. Set `department_id` to null to clear it. Passwords must contain 12–256 characters. Email addresses are lowercased. Administrators cannot disable or demote themselves. Account edits can reset passwords and revoke access even when the client no longer has its token.
 
+## Team and department managers
+
+In **Administration**, create or edit an account, select memberships, then check the groups in **Skill management**. Only administrators can assign roles. The account page lists managed groups. Migration 0008 starts every existing account with no manager assignments.
+
+On `POST /users` and `PATCH /users/{id}`, send `managed_team_ids` (default `[]`) and `managed_department_id` (default `null`). Each managed team must appear in the resulting `team_ids`, and the managed department must match the resulting `department_id`. Invalid assignments return 422. Send an empty list or null respectively to clear grants. Removing a membership clears its grant, even if the member later rejoins. Account edits revoke existing sessions.
+
+In the portal, a manager can inspect draft history, submit updates, retry checks and review the latest pending version of a skill assigned directly to a group they manage. For a skill assigned to both a team and a department, the manager must belong to both and manage at least one. The review queue includes only eligible pending submissions. Managers may review their own submissions within those scopes. Publication still requires approval and passing scan and evaluation results.
+
+The role grants no authority over global skills, account administration, audit access, CLI or MCP permissions. Existing ownership rights still apply. Run `python3 tests/marketplace_smoke.py` to exercise scope restrictions and revocation.
+
 ## Browser approval for CLI and MCP clients
 
 This is a first-party device exchange. Approving either client grants access to permitted releases and allows changes to your personal subscriptions. Those changes affect the next CLI sync. The API provides the routes below. See [optional MCP permissions](clients.md#optional-mcp-permissions) for the separately approved author and reviewer grants. Clients supply their configured deployment origin and the portal supplies the approval UI.

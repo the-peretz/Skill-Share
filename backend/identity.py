@@ -53,6 +53,8 @@ class NewUser(Group):
     active: bool = True
     department_id: UUID | None = None
     team_ids: list[UUID] = []
+    managed_team_ids: list[UUID] = []
+    managed_department_id: UUID | None = None
 
 
 class Changes(Input):
@@ -63,6 +65,8 @@ class Changes(Input):
     active: bool | None = None
     department_id: UUID | None = None
     team_ids: list[UUID] | None = None
+    managed_team_ids: list[UUID] | None = None
+    managed_department_id: UUID | None = None
 
 
 class Device(Input):
@@ -100,7 +104,9 @@ async def audit(conn, user_id, action, detail):
 
 USER_QUERY = """
     SELECT u.id::text AS id, u.name, u.email, u.is_admin, u.active,
-           u.department_id::text AS department_id,
+           u.department_id::text AS department_id, u.managed_department_id::text,
+           ARRAY(SELECT team_id::text FROM user_teams
+                 WHERE user_id = u.id AND is_manager ORDER BY team_id) AS managed_team_ids,
            ARRAY(SELECT team_id::text FROM user_teams
                  WHERE user_id = u.id ORDER BY team_id) AS team_ids
     FROM users u
@@ -280,7 +286,7 @@ async def create_user(body: NewUser, actor=Depends(admin), session=Depends(authe
 @router.patch("/users/{uid}")
 async def edit_user(uid: UUID, body: Changes, actor=Depends(admin), session=Depends(authenticated)):
     fields = body.model_dump(exclude_unset=True)
-    if not fields or any(v is None and k != "department_id" for k, v in fields.items()):
+    if not fields or any(v is None and k not in ("department_id", "managed_department_id") for k, v in fields.items()):
         raise HTTPException(422, "Invalid account changes")
     if str(uid) == actor["id"] and (fields.get("active") is False or fields.get("is_admin") is False):
         raise HTTPException(409, "Cannot remove your own administrator access")
@@ -299,6 +305,7 @@ async def lock_portal_session(conn, uid, token_digest):
 
 async def save_user(actor, token_digest, uid, fields):
     teams = fields.pop("team_ids", None)
+    managed = fields.pop("managed_team_ids", None)
     if "password" in fields:
         fields["password_hash"] = await password_operation(hasher.hash, fields.pop("password"))
     try:
@@ -309,6 +316,17 @@ async def save_user(actor, token_digest, uid, fields):
                                 uid=actor["id"])).first():
                 raise HTTPException(403, "Administrator required")
             await lock_portal_session(conn, actor["id"], token_digest)
+            current = None
+            if uid is not None:
+                current = (await query(conn, "SELECT department_id FROM users WHERE id = :uid FOR UPDATE",
+                                       uid=uid)).first()
+                if not current:
+                    raise HTTPException(404, "Account unavailable")
+                if "department_id" in fields and fields["department_id"] != current.department_id:
+                    fields.setdefault("managed_department_id", None)
+            department = fields.get("department_id", current.department_id if current else None)
+            if fields.get("managed_department_id") and fields["managed_department_id"] != department:
+                raise HTTPException(422, "Department managers must belong to the department")
             # Column names come exclusively from the declared Pydantic fields.
             if uid is None:
                 action = "user.create"
@@ -319,18 +337,26 @@ async def save_user(actor, token_digest, uid, fields):
                 """, **fields)).scalar_one()
             else:
                 action = "user.update"
-                if not (await query(conn, "SELECT id FROM users WHERE id = :uid FOR UPDATE", uid=uid)).first():
-                    raise HTTPException(404, "Account unavailable")
                 if fields:
                     assignments = ", ".join(f"{key} = :{key}" for key in fields)
                     await query(conn, f"UPDATE users SET {assignments} WHERE id = :uid", uid=uid, **fields)
                 await query(conn, "DELETE FROM sessions WHERE user_id = :uid", uid=uid)
                 await query(conn, "DELETE FROM devices WHERE user_id = :uid", uid=uid)
             if teams is not None:
-                await query(conn, "DELETE FROM user_teams WHERE user_id = :uid", uid=uid)
                 await query(conn, """
-                    INSERT INTO user_teams SELECT :uid, unnest(CAST(:teams AS uuid[]))
-                """, uid=uid, teams=list(set(teams)))
+                    DELETE FROM user_teams WHERE user_id=:uid AND team_id <> ALL(CAST(:teams AS uuid[]))
+                """, uid=uid, teams=teams)
+                await query(conn, """
+                    INSERT INTO user_teams (user_id, team_id)
+                    SELECT :uid, unnest(CAST(:teams AS uuid[])) ON CONFLICT DO NOTHING
+                """, uid=uid, teams=teams)
+            if managed is not None:
+                rows = await query(conn, """
+                    UPDATE user_teams SET is_manager = team_id = ANY(CAST(:managed AS uuid[]))
+                    WHERE user_id=:uid RETURNING team_id
+                """, uid=uid, managed=managed)
+                if not set(managed).issubset(rows.scalars()):
+                    raise HTTPException(422, "Team managers must belong to their teams")
             await audit(conn, actor["id"], action, str(uid))
             return await user_by_id(conn, uid)
     except IntegrityError:

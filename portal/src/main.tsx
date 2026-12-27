@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  role,
   type User,
   type Session,
   type Workspace,
@@ -182,6 +183,9 @@ function Portal(w: Workspace) {
   }, []);
   const [route = "discover", slug] = hash.slice(1).split("/").filter(Boolean);
   const user = w.user;
+  const allowed = management.filter(
+    ([key]) => user.is_admin || (key === "review" && role(user) === "Manager"),
+  );
   function nav(items: typeof links) {
     return items.map(([key, name, Icon]) => (
       <a
@@ -196,7 +200,10 @@ function Portal(w: Workspace) {
     ));
   }
   function page() {
-    if (management.some(([k]) => k === route) && !user.is_admin)
+    if (
+      management.some(([k]) => k === route) &&
+      !allowed.some(([k]) => k === route)
+    )
       return <p role="alert">Administrator access required.</p>;
     switch (route) {
       case "discover":
@@ -258,10 +265,10 @@ function Portal(w: Workspace) {
           <nav>
             <small>Workspace</small>
             {nav(links)}
-            {user.is_admin && (
+            {allowed.length > 0 && (
               <>
                 <small>Manage</small>
-                {nav(management)}
+                {nav(allowed)}
               </>
             )}
           </nav>
@@ -270,7 +277,7 @@ function Portal(w: Workspace) {
               <b>{user.name[0]}</b>
               <div>
                 <strong>{user.name}</strong>
-                <p>{user.is_admin ? "Administrator" : "Member"}</p>
+                <p>{role(user)}</p>
               </div>
             </a>
             <button
