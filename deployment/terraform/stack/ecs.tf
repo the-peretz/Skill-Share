@@ -15,7 +15,7 @@ resource "aws_service_discovery_service" "scanner" {
   }
 }
 locals {
-  tasks  = toset(["api", "scanner", "web", "migrate"])
+  tasks  = toset(concat(["api", "scanner", "web", "migrate"], var.guided ? ["setup"] : [], local.initialization ? ["bootstrap"] : []))
   ports  = { api = 8000, scanner = 8000, web = 8080 }
   images = { for k, r in aws_ecr_repository.images : k => "${r.repository_url}@sha256:${lookup(var.digests, k, format("%064d", 0))}" }
   trust = jsonencode({
@@ -27,6 +27,12 @@ locals {
       DATABASE_URL = aws_secretsmanager_secret.app["runtime"].arn
       FERNET_KEY   = aws_secretsmanager_secret.app["gateway"].arn
     })
+    bootstrap = {
+      DBA_JSON      = aws_db_instance.db.master_user_secret[0].secret_arn
+      RUNTIME_URL   = aws_secretsmanager_secret.app["runtime"].arn
+      MIGRATION_URL = aws_secretsmanager_secret.app["migration"].arn
+    }
+    setup   = { DATABASE_URL = aws_secretsmanager_secret.app["runtime"].arn }
     migrate = { DATABASE_URL = aws_secretsmanager_secret.app["migration"].arn }
     scanner = {}
     web     = {}
@@ -40,15 +46,23 @@ locals {
       DATABASE_CA_FILE             = "/app/rds.pem"
       REQUIRE_INDEPENDENT_APPROVAL = "true"
     })
+    bootstrap = { DATABASE_CA_FILE = "/app/rds.pem", RDS_HOST = aws_db_instance.db.address }
+    setup = {
+      DATABASE_CA_FILE = "/app/rds.pem"
+      RDS_HOST         = aws_db_instance.db.address
+      SETUP_SECRET_ARN = one(aws_secretsmanager_secret.setup[*].arn)
+    }
     migrate = { DATABASE_CA_FILE = "/app/rds.pem" }
     scanner = {}
     web     = {}
   }
   commands = {
-    api     = ["python", "start_api.py"]
-    scanner = ["uvicorn", "scanner:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8000"]
-    migrate = ["python", "-m", "schema"]
-    web     = []
+    api       = ["python", "start_api.py"]
+    scanner   = ["uvicorn", "scanner:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8000"]
+    migrate   = ["python", "-m", "schema"]
+    bootstrap = ["python", "bootstrap.py"]
+    setup     = ["python", "bootstrap.py", "setup"]
+    web       = []
   }
 }
 resource "aws_iam_role" "api" {
@@ -91,7 +105,7 @@ resource "aws_ecs_task_definition" "task" {
   cpu                      = "512"
   memory                   = "1024"
   execution_role_arn       = aws_iam_role.execution[each.key].arn
-  task_role_arn            = each.key == "api" ? aws_iam_role.api.arn : null
+  task_role_arn            = each.key == "setup" ? aws_iam_role.setup[0].arn : each.key == "api" ? aws_iam_role.api.arn : null
   container_definitions = jsonencode([{
     name                   = each.key
     essential              = true

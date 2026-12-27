@@ -1,5 +1,7 @@
 # Optional AWS deployment
 
+For a new installation use the [guided deployment command](guided.md). The manual steps below are also available.
+
 This example is for a dedicated installation in a standard AWS commercial region. Review it with your cloud administrator before provisioning. Validation covers configuration only. Budget for two NAT gateways, four interface endpoints across two zones, a public load balancer and IPv4 addresses, three Fargate tasks, multi-AZ RDS, backups, storage, Cloud Map, logging, alarms, secrets and transfer. Setting `enabled = false` stops application tasks. Other charges continue.
 
 Two public subnets serve the HTTPS listener and NAT. Private tasks use separate security groups. The public ALB accepts the specified hostname and IPv4 ranges. It forwards API, health, MCP, SCIM and discovery requests directly to the API and the remaining routes to the portal. Internal target traffic and scanner calls use HTTP inside the VPC. Use a different design if policy requires end-to-end TLS. Only the API receives the S3 task role. The scanner accepts port 8000 from the API and has egress rules only for AWS endpoints and the S3 prefix list. The scanner and web server receive no application credentials. One API process owns the local gateway configuration cache. Replacements stop the old task before starting its successor, so schedule downtime for changes.

@@ -29,7 +29,7 @@ class Stack(unittest.TestCase):
         for token in ('"scanner"', '"web"', '"api"', '"migrate"', '"schema"', 'DATABASE_CA_FILE',
                       'DATABASE_URL', '/health/ready', '@sha256:'):
             self.assertIn(token, self.tf)
-        self.assertRegex(self.tf, r'task_role_arn\s*=\s*each.key == "api" \? aws_iam_role.api.arn : null')
+        self.assertRegex(self.tf, r'task_role_arn\s*=\s*each.key == "setup" \? aws_iam_role.setup\[0\].arn : each.key == "api" \? aws_iam_role.api.arn : null')
         self.assertRegex(self.tf, r'var.enabled \? 1 : 0')
         self.assertIn("http://scanner:8000/scan", (ROOT.parents[2]/"backend/checks.py").read_text())
         self.assertIn("scanner.skillshare.internal", (ROOT/"Dockerfile").read_text())

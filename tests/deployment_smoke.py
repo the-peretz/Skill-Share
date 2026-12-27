@@ -30,6 +30,24 @@ def check_requests(client):
     client.close()
 
 
+def check_guided_install():
+    # Keep the manual upgrade fixture intact and use a fresh database on this
+    # test project's private PostgreSQL server. No operator URL is accepted.
+    runtime.compose("stop", "web", "api", timeout=60)
+    for statement in (
+        "ALTER DATABASE skillshare RENAME TO manual_fixture",
+        "ALTER ROLE skillshare_owner RENAME TO manual_owner",
+        "ALTER ROLE skillshare_runtime RENAME TO manual_runtime",
+        "CREATE ROLE skillshare_dba LOGIN CREATEROLE PASSWORD 'fixture'",
+        "CREATE DATABASE skillshare OWNER skillshare_dba",
+    ):
+        runtime.sql(statement, database="postgres")
+    module = runtime.ROOT / "deployment/terraform/stack/bootstrap.py"
+    contract = runtime.ROOT / "tests/aws_bootstrap_contract.py"
+    print(runtime.compose("run", "--rm", "--no-deps", "-T", "-v", f"{module}:/app/bootstrap.py:ro",
+                          "migrate", "python", "-c", contract.read_text(), timeout=90))
+
+
 def main():
     signal.signal(signal.SIGTERM, runtime.shutdown)
     print(f"Testing {runtime.PROJECT}", flush=True)
@@ -150,6 +168,7 @@ asyncio.run(check())
                 runtime.compose("up", "--wait", "--wait-timeout", "45", "api", timeout=60)
                 runtime.check_ready()
                 assert installation and installation == runtime.sql("SELECT id FROM installation")
+                check_guided_install()
             finally:
                 runtime.compose("down", "--volumes", "--rmi", "local", timeout=60)
     print("Deployment checks passed")

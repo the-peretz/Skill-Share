@@ -2,7 +2,7 @@
 
 Share AI skills inside your organization. Submit a folder of instructions and examples, review changes side by side, and publish only after the package passes scanning and model evaluation. Members can use the portal, CLI, npm registry or MCP to access approved releases.
 
-[Quick start](#run-locally) · [LLM gateway](#connect-your-llm-gateway) · [Production deployment](deployment/README.md) · [Client guide](docs/clients.md)
+[Quick start](#run-locally) · [Deploy on AWS](#deploy-on-aws) · [LLM gateway](#connect-your-llm-gateway) · [Production deployment](deployment/README.md) · [Client guide](docs/clients.md)
 
 ![The Graphite catalog displaying four synthetic example skills](docs/images/catalog.png)
 
@@ -20,6 +20,16 @@ docker compose exec -T api python -m identity
 Open [Skill-Share on localhost](http://127.0.0.1:3000). Paste the one-time token into the setup form and create an administrator account. The token expires after ten minutes. Generate a replacement with the same command before setup completes. After setup, sign in with your account.
 
 The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or `API_PORT` before starting if either is occupied. The web server proxies the API on the same origin. The catalog starts empty. The screenshot shows synthetic data from a disposable installation.
+
+## Deploy on AWS
+
+From a checkout containing the guided installer, run `./deploy-aws.sh --dry-run` for an offline preview. For a new installation, review the [AWS prerequisites and costs](deployment/terraform/stack/guided.md), then run one command.
+
+```sh
+./deploy-aws.sh
+```
+
+The installer asks you to review each Terraform plan, builds and publishes images to your ECR repositories, provisions credentials, runs database migrations and checks the HTTPS endpoint. AWS resources incur charges.
 
 ## Connect your identity provider
 
