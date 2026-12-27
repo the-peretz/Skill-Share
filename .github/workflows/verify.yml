@@ -1,0 +1,56 @@
+name: Verify
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      COMPOSE_PARALLEL_LIMIT: "1"
+      RAYON_NUM_THREADS: "1"
+      GOMAXPROCS: "2"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b97f752591c13916ff47712d4879ea7f2 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check backend dependency lock and audit packages
+        run: |
+          python -m pip install uv==0.13.6 pip-audit==2.10.0 playwright==1.66.1
+          uv pip compile --no-config --python-version 3.12 --universal --generate-hashes --no-emit-index-url --output-file backend/requirements.lock backend/requirements.txt --quiet
+          git diff --exit-code -- backend/requirements.lock
+          pip-audit --disable-pip --require-hashes --strict -r backend/requirements.lock
+      - name: Run Python unit tests
+        run: |
+          python -B -m unittest discover -s tests -v
+          python -B tests/distribution_files.py
+      - name: Check portal
+        working-directory: portal
+        run: |
+          npm ci --no-fund --no-audit
+          npm audit
+          npm run lint
+          npm test
+          npm run build
+      - name: Run disposable Compose projects sequentially
+        run: |
+          docker compose version
+          for suite in tests/*_smoke.py; do
+            if [[ "$suite" == tests/browser_smoke.py ]]; then continue; fi
+            echo "Running $suite"
+            timeout --kill-after=120s 12m python -B "$suite"
+          done
+      - name: Exercise the portal in Chromium
+        run: |
+          python -m playwright install --with-deps chromium
+          timeout --kill-after=120s 12m python -B tests/browser_smoke.py
