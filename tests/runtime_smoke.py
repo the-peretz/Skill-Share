@@ -20,7 +20,7 @@ HTTP = build_opener(ProxyHandler({}))
 def compose(*args, timeout=30):
     result = subprocess.run(
         ["docker", "compose", "-f", str(STACK), "-p", PROJECT, *args],
-        cwd=ROOT, env={**os.environ, "API_PORT": "0"},
+        cwd=ROOT, env={**os.environ, "API_PORT": "0", "WEB_PORT": "0"},
         text=True, stdout=subprocess.PIPE, check=True, timeout=timeout,
     )
     return result.stdout.strip()
