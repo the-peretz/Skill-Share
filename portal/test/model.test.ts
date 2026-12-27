@@ -152,7 +152,9 @@ test("review requires a managed scope and every membership", () => {
     active: true,
     is_admin: false,
     team_ids: ["t", "other"],
-    department_id: "d",
+    department_ids: ["d", "second"],
+    managed_department_ids: [],
+    department_id: null,
     managed_team_ids: ["t"],
     managed_department_id: null,
   };
@@ -163,8 +165,15 @@ test("review requires a managed scope and every membership", () => {
     canReview(user, { ...skill, department_id: "elsewhere" }),
     false,
   );
-  const lead = { ...user, managed_team_ids: [], managed_department_id: "d" };
+  const lead = { ...user, managed_team_ids: [], managed_department_ids: ["d"] };
   assert.equal(canReview(lead, skill), true);
+  const second = { ...skill, department_id: "second" };
+  assert.equal(canReview(user, second), true);
+  assert.equal(canReview(lead, second), false);
+  assert.equal(
+    canReview({ ...lead, managed_department_ids: ["d", "second"] }, second),
+    true,
+  );
   assert.equal(canReview(lead, { ...skill, team_id: "absent" }), false);
   const global = { ...skill, team_id: null, department_id: null };
   assert.equal(canReview(lead, global), false);

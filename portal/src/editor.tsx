@@ -279,7 +279,7 @@ export function Editor({
                 <option value="">All departments</option>
                 <Options
                   groups={w.departments.filter(
-                    (d) => user.is_admin || user.department_id === d.id,
+                    (d) => user.is_admin || user.department_ids.includes(d.id),
                   )}
                 />
               </select>

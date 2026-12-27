@@ -206,11 +206,119 @@ def update(client, user, slug, action):
     return {"slug": slug, "action": action, "path": str(target)}
 
 
+def configure_clients(home, address, mode, marketplace=None):
+    """Preview by default. Retain a private undo journal and refuse conflicting edits."""
+    home = Path(home)
+    root = home / ".skill-share"
+    journal = root / "clients-backup.json"
+    paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json"]
+
+    def read(path):
+        if path.parent.is_symlink() or path.is_symlink():
+            raise ValueError(f"Refusing linked configuration at {path}")
+        if not path.exists():
+            return None
+        if not path.is_file() or path.stat().st_size > 2**20:
+            raise ValueError(f"Unsupported configuration at {path}")
+        return path.read_bytes().decode("utf-8")
+
+    def write(path, value):
+        if value is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            tmp = Path(output.name)
+            try:
+                output.write(value.encode())
+                output.flush()
+                os.fsync(output.fileno())
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    def digest(text):
+        return hashlib.sha256(text.encode()).hexdigest() if text is not None else None
+
+    if root.is_symlink() or (root.exists() and root.stat().st_mode & 0o077):
+        raise ValueError("Use a private Skill-Share configuration directory")
+    existing = read(journal)
+    if mode == "undo":
+        if not existing:
+            raise ValueError("No client changes to undo")
+        saved = json.loads(existing)
+        edits = []
+        for index, before, after_hash in saved:
+            path = paths[index]
+            current = read(path)
+            if current == before:
+                continue
+            if digest(current) != after_hash:
+                raise ValueError(f"Client settings changed since setup at {path}")
+            edits.append((path, before))
+        for path, before in edits:
+            write(path, before)
+        journal.unlink()
+        return {"restored": [str(p) for p, _ in edits]}
+
+    base = origin(address)
+    if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+", base):
+        raise ValueError("Use a plain deployment hostname")
+    if marketplace and not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*", marketplace):
+        raise ValueError("Expected a GitHub marketplace owner/repository")
+    npm = base + "/api/registry/"
+    snippet = ("@skill-share:registry=" + npm + "\n" +
+               npm.split(":", 1)[1] + ":_authToken=${SKILL_SHARE_NPM_TOKEN}\n")
+    edits = []
+    for i, path in enumerate(paths if marketplace else paths[:2]):
+        before = read(path)
+        if i == 1:
+            text = before or ""
+            if snippet in text:
+                continue
+            if re.search(r"(?m)^\s*@skill-share:registry\s*=", text) or npm.split(":", 1)[1] + ":" in text:
+                raise ValueError("Existing Skill-Share npm configuration differs")
+            after = text + ("\n" if text and not text.endswith("\n") else "") + snippet
+        else:
+            key = "mcpServers" if i == 0 else "extraKnownMarketplaces"
+            entry = ({"type": "http", "url": base + "/mcp"} if i == 0 else
+                     {"source": {"source": "github", "repo": marketplace}})
+            data = json.loads(before if before is not None else "{}")
+            if not isinstance(data, dict) or not isinstance(data.setdefault(key, {}), dict):
+                raise ValueError(f"Unexpected client settings at {path}")
+            if data[key].get("skill-share") == entry:
+                continue
+            if "skill-share" in data[key]:
+                raise ValueError(f"Existing Skill-Share entry differs at {path}")
+            data[key]["skill-share"] = entry
+            after = json.dumps(data, indent=2) + "\n"
+        edits.append((i, before, after))
+    if mode == "apply" and edits:
+        if existing is not None:
+            raise ValueError("Undo the previous client setup before applying different changes")
+        write(journal, json.dumps([(i, old, digest(new)) for i, old, new in edits]))
+        for i, old, new in edits:
+            if read(paths[i]) != old:
+                raise ValueError("Client settings changed during setup")
+            write(paths[i], new)
+    return {"mode": mode, "origin": base, "marketplace": marketplace,
+            "changes": [str(paths[i]) for i, _, _ in edits]}
+
+
 def run(args):
     HOME.mkdir(mode=0o700, exist_ok=True)
     if HOME.is_symlink() or HOME.stat().st_mode & 0o077:
         raise ValueError(f"Use a private directory (mode 0700) at {HOME}")
     command = args.command
+    if command == "configure":
+        if args.undo:
+            return configure_clients(Path.home(), "", "undo")
+        address = args.origin
+        if not address and CONFIG.is_file() and not CONFIG.is_symlink():
+            address = json.loads(CONFIG.read_text())["origin"]
+        if not address:
+            raise ValueError("Specify --origin or sign in first")
+        return configure_clients(Path.home(), address, "apply" if args.apply else "preview", args.marketplace)
     if command == "login":
         if not args.origin:
             raise ValueError("Specify --origin or SKILL_SHARE_ORIGIN")
@@ -254,6 +362,11 @@ def main():
     parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
     parser.add_argument("--origin", default=os.getenv("SKILL_SHARE_ORIGIN"))
     commands = parser.add_subparsers(dest="command", required=True)
+    configure = commands.add_parser("configure", help="Preview Claude Code and scoped npm settings")
+    configure.add_argument("--marketplace", metavar="OWNER/REPO")
+    apply_mode = configure.add_mutually_exclusive_group()
+    apply_mode.add_argument("--apply", action="store_true")
+    apply_mode.add_argument("--undo", action="store_true")
     login_parser = commands.add_parser("login")
     login_parser.add_argument("--no-browser", action="store_true")
     login_parser.add_argument("--origin", default=argparse.SUPPRESS)

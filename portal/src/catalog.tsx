@@ -35,6 +35,7 @@ import {
 } from "./ui";
 import { Editor } from "./editor";
 
+type Subscription = Skill & { install_sources?: string[] };
 type CatalogProps = { w: Workspace; mode: "discover" | "installs" | "review" };
 function scope(w: Workspace, s: Skill) {
   return (
@@ -161,6 +162,17 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
                 </div>
                 <h3>{s.name}</h3>
                 <p>{s.description}</p>
+                {mode === "installs" && (
+                  <small>
+                    {(s as Subscription).install_sources
+                      ?.map((source) =>
+                        source === "department"
+                          ? "Assigned by department"
+                          : "Personal",
+                      )
+                      .join(" · ")}
+                  </small>
+                )}
                 <footer>
                   <span>{scope(w, s)}</span>
                   <code>v{version.version}</code>
@@ -287,35 +299,44 @@ function Release({ w, s }: { w: Workspace; s: Skill }) {
           <h3>v{released?.version}</h3>
         </div>
         <div className="row">
-          <Resource load={() => w.request<Skill[]>("/installs")}>
+          <Resource load={() => w.request<Subscription[]>("/installs")}>
             {(list) => {
-              const installed = list.some((item) => item.slug === slug);
+              const sources =
+                list.find((item) => item.slug === slug)?.install_sources ?? [];
+              const installed = sources.includes("personal");
               return (
-                <button
-                  disabled={action.busy}
-                  onClick={() =>
-                    action.run(async () => {
-                      await w.request(
-                        "/installs/" + slug,
-                        undefined,
-                        installed ? "DELETE" : "PUT",
-                      );
-                      w.refresh();
-                    })
-                  }
-                >
-                  {installed ? (
-                    <>
-                      <Trash2 />
-                      Remove from installs
-                    </>
-                  ) : (
-                    <>
-                      <Plus />
-                      Add to My installs
-                    </>
+                <>
+                  {sources.includes("department") && (
+                    <small>
+                      Assigned on sync, independent of personal installs
+                    </small>
                   )}
-                </button>
+                  <button
+                    disabled={action.busy}
+                    onClick={() =>
+                      action.run(async () => {
+                        await w.request(
+                          "/installs/" + slug,
+                          undefined,
+                          installed ? "DELETE" : "PUT",
+                        );
+                        w.refresh();
+                      })
+                    }
+                  >
+                    {installed ? (
+                      <>
+                        <Trash2 />
+                        Remove from installs
+                      </>
+                    ) : (
+                      <>
+                        <Plus />
+                        Add to My installs
+                      </>
+                    )}
+                  </button>
+                </>
               );
             }}
           </Resource>
@@ -329,6 +350,45 @@ function Release({ w, s }: { w: Workspace; s: Skill }) {
           </button>
         </div>
       </div>
+      {s.department_id &&
+        (w.user.is_admin ||
+          w.user.managed_department_ids?.includes(s.department_id)) && (
+          <Resource
+            load={() => w.request<{ enabled: boolean }>("/assignments/" + slug)}
+          >
+            {({ enabled }) => (
+              <div className="between line">
+                <p>
+                  Department sync · Only eligible members receive the current
+                  release on their next sync. Personal installs are kept.
+                </p>
+                <button
+                  disabled={action.busy}
+                  onClick={() =>
+                    action.run(async () => {
+                      if (
+                        !confirm(
+                          enabled
+                            ? "Stop automatic distribution? Existing local copies remain."
+                            : "Assign this skill to eligible department members on their next sync?",
+                        )
+                      )
+                        return;
+                      await w.request(
+                        "/assignments/" + slug,
+                        undefined,
+                        enabled ? "DELETE" : "PUT",
+                      );
+                      w.refresh();
+                    })
+                  }
+                >
+                  {enabled ? "Stop assigning" : "Assign to department"}
+                </button>
+              </div>
+            )}
+          </Resource>
+        )}
       {action.feedback}
     </section>
   );

@@ -91,7 +91,7 @@ async def workflow(user, name, args):
         raise HTTPException(403, "MCP permission required")
     body = WORKFLOWS[name][1].model_validate(args)
     # Keep portal manager and administrator powers out of MCP author grants.
-    author = dict(user, is_admin=False, managed_team_ids=[], managed_department_id=None)
+    author = dict(user, is_admin=False, managed_team_ids=[], managed_department_id=None, managed_department_ids=[])
     if name == "submit":
         return await marketplace.submit(body, author)
     if name == "retry":
@@ -159,7 +159,7 @@ async def tool(user, name, args):
             teams = await query(conn, "SELECT id::text, name FROM teams ORDER BY name")
             return [dict(t) for t in teams.mappings() if user["is_admin"] or t["id"] in user["team_ids"]]
     if name == "memberships":
-        return {k: user[k] for k in ("team_ids", "department_id")}
+        return {k: user[k] for k in ("team_ids", "department_id", "department_ids", "managed_department_ids")}
     if name == "installs":
         return await installs(user)
     if name in ("install", "uninstall"):

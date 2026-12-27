@@ -17,6 +17,7 @@ import connectors
 import marketplace
 import distribution
 import mcp_server
+import mcp_oauth
 import worker
 import federation
 import provider
@@ -32,6 +33,7 @@ async def current_schema(connection):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.oauth_registration = mcp_oauth.configure()
     connectors.configure()
     federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
@@ -67,6 +69,7 @@ app.add_exception_handler(scim.SCIMError, scim.error_response)
 app.include_router(marketplace.router)
 app.include_router(distribution.router)
 app.include_router(mcp_server.router)
+app.include_router(mcp_oauth.router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -15,6 +15,7 @@ type Policy = {
   group_claim: string;
   binding_claim: string;
   create_users: boolean;
+  allow_multiple_departments: boolean;
   enroll: string[];
   confirm_admin: boolean;
   confirm_binding: boolean;
@@ -103,6 +104,8 @@ export function Mappings({
                   rules: keep ? p.rules : [],
                   group_claim: mode === "oidc" ? initial.group_claim : "groups",
                   create_users: false,
+                  allow_multiple_departments:
+                    keep && p.allow_multiple_departments,
                   binding_claim: "",
                   confirm_binding: false,
                   confirm_admin: false,
@@ -122,11 +125,27 @@ export function Mappings({
               manual clears managed grants and requires new local passwords.
             </p>
           ) : (
-            <p>
-              Managed accounts need a matching group. Multiple departments deny
-              access. Management includes membership. Sessions expire within an
-              hour of authentication.
-            </p>
+            <>
+              <p>
+                Managed accounts need a matching group. Management includes
+                membership. Sessions expire within an hour of authentication.
+              </p>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={p.allow_multiple_departments}
+                  onChange={(e) =>
+                    update({ allow_multiple_departments: e.target.checked })
+                  }
+                />
+                Allow membership in multiple departments
+              </label>
+              <p>
+                {p.allow_multiple_departments
+                  ? "Accounts join all matching departments and manage only those with a management rule."
+                  : "Accounts matching more than one department are denied access."}
+              </p>
+            </>
           )}
           {p.mode === "combined" && (
             <>
@@ -359,6 +378,14 @@ export function Mappings({
       {preview && (
         <section className="panel stack">
           <h2>Impact preview</h2>
+          {p.mode !== "manual" && (
+            <p>
+              {p.allow_multiple_departments
+                ? "Grant all matching departments."
+                : "Deny conflicting departments."}
+              {oidc && " Department grants are determined at the next sign-in."}
+            </p>
+          )}
           <p>
             {preview.changes.length
               ? "Applying ends all sessions for these accounts. Moving to local or SCIM-only sign-in requires a fresh password. Previous subjects are reserved for manual relinking to the same account."

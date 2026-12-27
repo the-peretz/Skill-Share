@@ -1,3 +1,4 @@
+import { Consent, pendingAuthorization } from "./oauth";
 import { IdentityAccess } from "./access";
 import { Gateway } from "./gateway";
 import { Deliveries } from "./connectors";
@@ -347,6 +348,14 @@ function App() {
   const expire = () =>
     set((current) => (current === session ? undefined : current));
   const request = api(session.token, expire);
+  if (pendingAuthorization !== null)
+    return (
+      <Consent
+        query={pendingAuthorization}
+        request={request}
+        user={session.user}
+      />
+    );
   function logout() {
     void request("/logout", {}).catch(() => {});
     location.hash = "discover";

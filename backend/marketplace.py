@@ -88,7 +88,7 @@ class Prompt(identity.Input):
 def in_scope(user, team, department):
     return user["is_admin"] or (
         (not team or str(team) in user["team_ids"])
-        and (not department or str(department) == user["department_id"])
+        and (not department or str(department) in user["department_ids"])
     )
 
 
@@ -96,7 +96,7 @@ def can_review(user, skill):
     return user["is_admin"] or (
         in_scope(user, skill.team_id, skill.department_id)
         and (str(skill.team_id) in user["managed_team_ids"]
-             or str(skill.department_id) == user["managed_department_id"])
+             or str(skill.department_id) in user["managed_department_ids"])
     )
 
 
@@ -139,13 +139,14 @@ async def catalog(user, released_only=False, slug=None):
             WHERE (:admin OR (
                 (s.team_id IS NULL OR EXISTS (SELECT 1 FROM user_teams t
                   WHERE t.user_id=:uid AND t.team_id=s.team_id))
-                AND (s.department_id IS NULL OR s.department_id=:department)
+                AND (s.department_id IS NULL OR EXISTS (SELECT 1 FROM user_departments d
+                  WHERE d.user_id=:uid AND d.department_id=s.department_id))
             )) AND (v.status='released' OR (:drafts AND (:admin OR s.owner_id=:uid
                 OR s.team_id = ANY(CAST(:managed AS uuid[]))
-                OR s.department_id=:managed_department)))
+                OR s.department_id = ANY(CAST(:managed_departments AS uuid[])))))
         """ + (" AND s.slug=:slug" if slug is not None else "") + " ORDER BY v.sequence DESC",
-                           admin=user["is_admin"], uid=user["id"], department=user["department_id"],
-                           managed=user["managed_team_ids"], managed_department=user["managed_department_id"],
+                           admin=user["is_admin"], uid=user["id"],
+                           managed=user["managed_team_ids"], managed_departments=user["managed_department_ids"],
                            drafts=not released_only, slug=slug)
     skills = {}
     for record in rows:

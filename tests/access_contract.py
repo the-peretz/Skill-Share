@@ -17,6 +17,7 @@ async def managed(call, client, admin, token, user, login):
         assert "changes" in result
         await call(endpoint, dict(change, preview=result["preview"]), admin)
         await call(endpoint, change, admin, 409)
+        return next((c for c in result["changes"] if c["id"] == uid), None)
 
     async def approve(member, audience="cli"):
         device = await call("/api/device", dict(audience=audience))
@@ -37,11 +38,23 @@ async def managed(call, client, admin, token, user, login):
     rules = [dict(team=team["id"], group=group["id"], manager=True)]
     await call(endpoint, dict(mode="combined", rules=rules, binding_claim="untested", confirm_binding=True,
                               revision=(await call(endpoint, auth=admin))["revision"]), admin, 422)
-    await policy("combined", rules, binding_claim="directory_id", confirm_binding=True)
+    departments = [(await call("/api/departments", {"name": name}, admin))["id"]
+                   for name in ("Accounting", "Support")]
+    multi = rules + [dict(group=group["id"], department=d, manager=i == 1)
+                     for i, d in enumerate(departments)]
+    conflict = await policy("combined", multi)
+    assert conflict["reason"] == "Conflicting departments" and not conflict["department_ids"]
+    grants = await policy("combined", multi, binding_claim="directory_id", confirm_binding=True,
+                          allow_multiple_departments=True)
+    assert grants["department_ids"] == sorted(departments)
+    assert grants["managed_department_ids"] == [departments[1]]
     await login(403, directory_id="unknown")
     member = await login(200, directory_id="123", sub="new-subject")
     profile = await call("/api/me", auth=member)
     assert profile["id"] == uid and profile["managed_team_ids"] == [team["id"]]
+    assert profile["department_ids"] == sorted(departments)
+    assert profile["managed_department_ids"] == [departments[1]]
+    await call("/api/users/" + uid, dict(department_ids=[]), admin, 409, "PATCH")
     await call("/api/users/" + uid, dict(team_ids=[]), admin, 409, "PATCH")
     await call(endpoint, auth=member, status=403)
     issued = await credentials(member)
@@ -77,10 +90,17 @@ async def managed(call, client, admin, token, user, login):
     await login(200, sub="new-subject")
     await call(path, auth=token, method="DELETE", status=204)
     await login(403, directory_id="123", sub="new-subject")
-    await policy("oidc", [dict(team=team["id"], group="developers")], create_users=True)
+    oidc_rules = [dict(team=team["id"], group="developers", department=departments[0]),
+                  dict(group="support", department=departments[1], manager=True)]
+    await policy("oidc", oidc_rules, create_users=True, allow_multiple_departments=True)
     claims = dict(email="oidc@example.org", sub="managed", email_verified=True)
     await login(403, groups=["developers"], **dict(claims, email_verified=False))
+    both = await login(200, groups=["developers", "support"], **claims)
+    assert (await call("/api/me", auth=both))["managed_department_ids"] == [departments[1]]
     member = await login(200, groups=["developers"], **claims)
+    await call("/api/me", auth=both, status=401)
+    remaining = await call("/api/me", auth=member)
+    assert remaining["department_ids"] == [departments[0]] and not remaining["managed_department_ids"]
     issued = await credentials(member)
     delayed = await login(200, deferred=True, groups=["developers"], **claims)
     await login(403, **claims)

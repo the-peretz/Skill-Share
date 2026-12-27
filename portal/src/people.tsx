@@ -3,7 +3,7 @@ import { IdentityLink } from "./federation";
 import { useState } from "react";
 import { Check, Plus } from "lucide-react";
 import { role, type User, type Workspace } from "./model";
-import { Options, Refresh, Resource, Title, useAction } from "./ui";
+import { Refresh, Resource, Title, useAction } from "./ui";
 type Props = { w: Workspace };
 export function Account({ w }: { w: Workspace }) {
   const u = w.user;
@@ -14,9 +14,11 @@ export function Account({ w }: { w: Workspace }) {
         <h2>{u.name}</h2>
         <strong>{role(u)}</strong>
         <p>
-          Department ·{" "}
-          {w.departments.find((d) => d.id === u.department_id)?.name ||
-            "Unassigned"}
+          Departments ·{" "}
+          {w.departments
+            .filter((d) => u.department_ids.includes(d.id))
+            .map((d) => d.name)
+            .join(", ") || "Unassigned"}
         </p>
         <p>
           Teams ·{" "}
@@ -25,10 +27,13 @@ export function Account({ w }: { w: Workspace }) {
             .map((t) => t.name)
             .join(", ") || "Unassigned"}
         </p>
-        {u.managed_department_id && (
+        {u.managed_department_ids.length > 0 && (
           <p>
-            Manages department ·{" "}
-            {w.departments.find((d) => d.id === u.managed_department_id)?.name}
+            Manages departments ·{" "}
+            {w.departments
+              .filter((d) => u.managed_department_ids.includes(d.id))
+              .map((d) => d.name)
+              .join(", ")}
           </p>
         )}
         {u.managed_team_ids.length > 0 && (
@@ -188,7 +193,7 @@ function Member({
 }: Props & { user?: User; close: () => void }) {
   const { run, busy, feedback } = useAction();
   const self = user?.id === w.user.id;
-  const [department, setDepartment] = useState(user?.department_id ?? "");
+  const [departments, setDepartments] = useState(user?.department_ids ?? []);
   const [teams, setTeams] = useState(user?.team_ids ?? []);
   if (user && user.managed_by && user.managed_by !== "local") {
     const save = (fields: { active: boolean } | { password: string }) =>
@@ -244,14 +249,32 @@ function Member({
       </section>
     );
   }
+  const memberships = [
+    {
+      label: "Department",
+      name: "department_ids",
+      groups: w.departments,
+      selected: departments,
+      set: setDepartments,
+      managed: user?.managed_department_ids,
+    },
+    {
+      label: "Team",
+      name: "team_ids",
+      groups: w.teams,
+      selected: teams,
+      set: setTeams,
+      managed: user?.managed_team_ids,
+    },
+  ];
   async function submit(data: FormData) {
     const fields = {
       name: data.get("name"),
       email: data.get("email"),
-      department_id: data.get("department_id") || null,
+      department_ids: data.getAll("department_ids").sort(),
       team_ids: data.getAll("team_ids").sort(),
       managed_team_ids: data.getAll("managed_team_ids").sort(),
-      managed_department_id: data.has("manage_department") ? department : null,
+      managed_department_ids: data.getAll("managed_department_ids").sort(),
       active: self || data.has("active"),
       is_admin: self || data.has("is_admin"),
       ...(data.get("password") ? { password: data.get("password") } : {}),
@@ -311,70 +334,57 @@ function Member({
         />
         <span>At least 12 characters</span>
       </label>
-      <label>
-        Department
-        <select
-          name="department_id"
-          value={department}
-          onChange={(e) => setDepartment(e.target.value)}
-        >
-          <option value="">Unassigned</option>
-          <Options groups={w.departments} />
-        </select>
-      </label>
-      <h3>Teams</h3>
-      <div className="row">
-        {w.teams.length
-          ? w.teams.map((t) => (
-              <label className="row" key={t.id}>
-                <input
-                  type="checkbox"
-                  name="team_ids"
-                  value={t.id}
-                  checked={teams.includes(t.id)}
-                  onChange={(e) =>
-                    setTeams(
-                      e.target.checked
-                        ? [...teams, t.id]
-                        : teams.filter((id) => id !== t.id),
-                    )
-                  }
-                />
-                {t.name}
-              </label>
-            ))
-          : "No teams created yet."}
-      </div>
+      {memberships.map(({ label, name, groups, selected, set }) => (
+        <fieldset className="stack" key={name}>
+          <legend>{label}s</legend>
+          <div className="row">
+            {groups.length
+              ? groups.map((g) => (
+                  <label className="row" key={g.id}>
+                    <input
+                      type="checkbox"
+                      name={name}
+                      value={g.id}
+                      checked={selected.includes(g.id)}
+                      onChange={(e) =>
+                        set(
+                          e.target.checked
+                            ? [...selected, g.id]
+                            : selected.filter((id) => id !== g.id),
+                        )
+                      }
+                    />
+                    {g.name}
+                  </label>
+                ))
+              : `No ${label.toLowerCase()}s created yet.`}
+          </div>
+        </fieldset>
+      ))}
       <h3>Skill management</h3>
       <p>
         Managers can update skills, retry checks and review submissions in the
         selected groups.
       </p>
       <div className="row">
-        {!department && !teams.length && "Select a department or team first."}
-        {department && (
-          <label key={department} className="row">
-            <input
-              type="checkbox"
-              name="manage_department"
-              defaultChecked={department === user?.managed_department_id}
-            />
-            Department · {w.departments.find((d) => d.id === department)?.name}
-          </label>
+        {!departments.length &&
+          !teams.length &&
+          "Select a department or team first."}
+        {memberships.map(({ label, name, groups, selected, managed }) =>
+          groups
+            .filter((g) => selected.includes(g.id))
+            .map((g) => (
+              <label className="row" key={g.id}>
+                <input
+                  type="checkbox"
+                  name={"managed_" + name}
+                  value={g.id}
+                  defaultChecked={managed?.includes(g.id)}
+                />
+                {label} · {g.name}
+              </label>
+            )),
         )}
-        {w.teams
-          .filter((t) => teams.includes(t.id))
-          .map((t) => (
-            <label className="row" key={t.id}>
-              <input
-                type="checkbox"
-                name="managed_team_ids"
-                value={t.id}
-                defaultChecked={user?.managed_team_ids.includes(t.id)}
-              />
-              Team · {t.name}
-            </label>
-          ))}
       </div>
       <h3>Permissions</h3>
       <div className="row">

@@ -60,6 +60,7 @@ whether greenlet and pycparser are installed.
 | [jmespath 1.1.0](https://pypi.org/project/jmespath/1.1.0/#files) | Transitive | MIT |
 | [mako 1.4.3](https://pypi.org/project/mako/1.4.3/#files) | Transitive | MIT |
 | [markupsafe 3.0.4](https://pypi.org/project/markupsafe/3.0.4/#files) | Transitive | BSD-3-Clause |
+| [oauthlib 3.3.1](https://pypi.org/project/oauthlib/3.3.1/#files) | Direct | BSD-3-Clause |
 | [opentelemetry-api 1.46.2](https://pypi.org/project/opentelemetry-api/1.46.2/#files) | Transitive | Apache-2.0 |
 | [pycparser 3.12](https://pypi.org/project/pycparser/3.12/#files) | Transitive | BSD-3-Clause |
 | [pydantic 2.14.4](https://pypi.org/project/pydantic/2.14.4/#files) | Transitive | MIT |
@@ -1752,6 +1753,40 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~~
+
+### oauthlib
+
+`LICENSE`
+
+~~~~text
+Copyright (c) The OAuthlib Community
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice,
+       this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+       contributors may be used to endorse or promote products derived from this
+       software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
 ### opentelemetry-api

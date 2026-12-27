@@ -11,6 +11,8 @@ export interface User extends Group {
   granted?: boolean;
   team_ids: string[];
   managed_team_ids: string[];
+  managed_department_ids: string[];
+  department_ids: string[];
   managed_department_id: string | null;
   department_id: string | null;
 }
@@ -51,7 +53,7 @@ export interface Skill {
 }
 export function role(user: User) {
   if (user.is_admin) return "Administrator";
-  return user.managed_team_ids.length || user.managed_department_id
+  return user.managed_team_ids.length || user.managed_department_ids.length
     ? "Manager"
     : "Member";
 }
@@ -61,10 +63,10 @@ export function canReview(user: User, skill: Skill) {
   return (
     user.is_admin ||
     ((!team_id || user.team_ids.includes(team_id)) &&
-      (!department_id || user.department_id === department_id) &&
+      (!department_id || user.department_ids.includes(department_id)) &&
       ((team_id !== null && user.managed_team_ids.includes(team_id)) ||
         (department_id !== null &&
-          department_id === user.managed_department_id)))
+          user.managed_department_ids.includes(department_id))))
   );
 }
 

@@ -53,8 +53,12 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
                                          password="sample password", token=token))["token"]
     assert call("/api/installs", admin) == []
     team = call("/api/teams", admin, {"name": "Design"})["id"]
+    department = call("/api/departments", admin, {"name": "Operations"})["id"]
+    account = call("/api/me", admin)["id"]
+    call("/api/users/" + account, admin, {"department_id": department,"team_ids":[team]}, method="PATCH")
+    admin = call("/api/login", body=dict(email="admin@example.org", password="sample password"))["token"]
     login = dict(email="other@example.org", password="sample password")
-    call("/api/users", admin, dict(name="Other", **login))
+    call("/api/users", admin, dict(name="Other", department_id=department, **login))
     other = call("/api/login", body=login)["token"]
 
     def device(user, **permissions):
@@ -69,7 +73,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
 
     def submit(version, approve=True):
         body = dict(slug="summary", name="Summary", description="Notes", version=version,
-                    team_id=team, files=files, cases=json.loads((example / "cases.json").read_text()))
+                    team_id=team, department_id=department, files=files, cases=json.loads((example / "cases.json").read_text()))
         result = call("/api/skills", admin, body)
         path = "/api/skills/summary/versions/" + result["id"]
         if approve:
@@ -117,7 +121,49 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert origin in cli("status")
     cli("--origin", "http://localhost:1", "status", success=False)
     assert "summary" in cli("list") and "summary" in cli("search", "Notes")
+    assignment = "/api/assignments/summary"
+    call(assignment, other, status=403, method="PUT")
+    call(assignment, bearer, status=403, method="PUT")
+    call(assignment, admin, method="PUT")
+    call(assignment, admin, method="PUT")
+    assert call("/api/installs", other) == []  # Department membership alone is insufficient.
+    assert call("/api/installs", bearer)[0]["install_sources"] == ["department"]
+    extra = dict(email="admin2@example.org", password="sample password")
+    call("/api/users", admin, dict(extra, name="Admin2", is_admin=True, department_id=department))
+    extra_token = call("/api/login", body=extra)["token"]
+    assert call("/api/installs", extra_token) == []
+    personal = dict(email="subscriber@example.org", password="sample password")
+    uid = call("/api/users", admin, dict(personal, name="Subscriber", department_ids=[department],
+                                        team_ids=[team]))["id"]
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp)
+        session = dest / ".skill-share/session.json"
+        session.parent.mkdir(mode=0o700)
+        def member_sync():
+            user = call("/api/login", body=personal)["token"]
+            d = call("/api/device", body={"audience": "cli"})
+            call("/api/device/approve", user, dict(audience="cli", user_code=d["user_code"]))
+            code = call("/api/device/token", body=dict(audience="cli", device_code=d["device_code"]))
+            session.write_text(json.dumps(dict(origin=origin, token=code["token"], user=uid)))
+            session.chmod(0o600)
+            result = subprocess.run([*cmd, "sync"], env=dict(env, HOME=tmp), check=True,
+                                    capture_output=True, text=True, timeout=15)
+            return json.loads(result.stdout), code["token"]
+        synced, old = member_sync()
+        assert synced[0]["slug"] == "summary"
+        call("/api/users/" + uid, admin, dict(team_ids=[]), method="PATCH")
+        call("/api/installs", old, status=401)
+        synced, old = member_sync()
+        assert not synced and (dest / ".agents/skills/summary/notes/data").read_text() == "hello"
+        call("/api/users/" + uid, admin, dict(active=False), method="PATCH")
+        call("/api/installs", old, status=401)
+        call("/api/login", body=personal, status=401)
+    cli("sync")
+    assert (home / ".agents/skills/summary/notes/data").read_text() == "hello"
     cli("install", "summary")
+    assert call("/api/installs", bearer)[0]["install_sources"] == ["personal", "department"]
+    call(assignment, admin, method="DELETE")
+    assert call("/api/installs", bearer)[0]["install_sources"] == ["personal"]
     target = home / ".agents/skills/summary/notes/data"
     assert target.read_text() == "hello"
     assert call("/api/installs", admin)[0]["install_count"] == 1
@@ -163,6 +209,18 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
                    cwd=home, env={"PATH": os.environ["PATH"], "HOME": str(home)},
                    timeout=15, check=True)
     assert (home / "summary-1.0.1.tgz").read_bytes() == blob
+
+    npmrc.unlink()
+    cli("configure", "--apply")
+    subprocess.run(["npm", "pack", "@skill-share/summary@latest", "--ignore-scripts",
+                    "--no-update-notifier", "--fetch-retries=0", "--cache", str(home / "scoped-cache")],
+                   cwd=home, env={"PATH": os.environ["PATH"], "HOME": str(home),
+                                  "SKILL_SHARE_NPM_TOKEN": bearer, "npm_config_registry":origin+"/api/registry/"},
+                   timeout=15, check=True, capture_output=True)
+    with tarfile.open(home / "skill-share-summary-1.0.1.tgz") as archive:
+        assert json.load(archive.extractfile("package/package.json"))["name"] == "@skill-share/summary"
+    cli("configure", "--undo")
+    assert not npmrc.exists()
 
     def rpc(method, params=None, token=mcp):
         result = call("/mcp", token, dict(jsonrpc="2.0", method=method, id=1, params=params or {}))

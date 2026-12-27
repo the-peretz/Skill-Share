@@ -6,7 +6,7 @@ add_header Referrer-Policy no-referrer always;
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
 
-location ~ ^/(api|health|mcp|scim)(/|$) {
+location ~ ^/(api|health|mcp|scim|\.well-known)(/|$) {
     set $api http://api:8000;
     proxy_pass $api$request_uri;
     proxy_http_version 1.1;

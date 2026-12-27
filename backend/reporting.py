@@ -82,7 +82,7 @@ async def report(user: UUID | None = None, skill: str = "", offset: int = Query(
             reasons.append("Global skill")
         else:
             for name, match in [(r["team_name"], r["team"] in r["team_ids"]),
-                                (r["dept_name"], r["dept"] == r["department_id"])]:
+                                (r["dept_name"], r["dept"] in r["department_ids"])]:
                 if name:
                     reasons.append(("Member of " if match else "Missing membership in ") + name)
         if not r["released"]:

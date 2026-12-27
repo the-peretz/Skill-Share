@@ -241,6 +241,13 @@ def exercise():
     call(first + "/retry", owner, {})
     wait(first, status="released", case_results=[True, True])
     assert call(first, reader)["files"] == files
+    another = call("departments", admin, {"name": "Support"})["id"]
+    path = "users/" + call("me", reader)["id"]
+    for ids in ([dept, another], [dept], [another], [dept]):
+        call(path, admin, {"department_ids": ids}, method="PATCH")
+        call("me", reader, status=401)
+        reader = call("login", body=dict(email="reader@example.org", password="sample password"))["token"]
+        call(first, reader, status=200 if dept in ids else 404)
     assert call(first, admin)["feedback"] == "Ready after checks"
     for consumer in (owner, reader, cli):
         assert call(first, consumer)["changelog"] == "Initial release"

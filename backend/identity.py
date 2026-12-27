@@ -55,6 +55,8 @@ class NewUser(Group):
     team_ids: list[UUID] = []
     managed_team_ids: list[UUID] = []
     managed_department_id: UUID | None = None
+    department_ids: list[UUID] | None = None
+    managed_department_ids: list[UUID] | None = None
 
 
 class Changes(Input):
@@ -67,6 +69,8 @@ class Changes(Input):
     team_ids: list[UUID] | None = None
     managed_team_ids: list[UUID] | None = None
     managed_department_id: UUID | None = None
+    department_ids: list[UUID] | None = None
+    managed_department_ids: list[UUID] | None = None
 
 
 class Device(Input):
@@ -105,6 +109,10 @@ async def audit(conn, user_id, action, detail, *, skill=None, version=None, clie
 USER_QUERY = """
     SELECT u.id::text AS id, u.name, u.email, u.is_admin, u.active, u.managed_by, u.granted, u.suspended,
            u.department_id::text AS department_id, u.managed_department_id::text,
+           ARRAY(SELECT department_id::text FROM user_departments
+                 WHERE user_id = u.id ORDER BY department_id) AS department_ids,
+           ARRAY(SELECT department_id::text FROM user_departments
+                 WHERE user_id = u.id AND is_manager ORDER BY department_id) AS managed_department_ids,
            ARRAY(SELECT team_id::text FROM user_teams
                  WHERE user_id = u.id AND is_manager ORDER BY team_id) AS managed_team_ids,
            ARRAY(SELECT team_id::text FROM user_teams
@@ -131,17 +139,23 @@ async def new_session(conn, uid, audience="portal", scopes=(), deadline=None):
 
 
 async def authenticated(request: Request):
+    registration = getattr(getattr(request.scope.get("app"), "state", None), "oauth_registration", None)
+    headers = {}
+    if registration and request.scope.get("path") == "/mcp":
+        from distribution import PUBLIC_ORIGIN
+        headers["WWW-Authenticate"] = f'Bearer resource_metadata="{PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp"'
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:
-        raise HTTPException(401, "Bearer token required")
+        raise HTTPException(401, "Bearer token required", headers=headers)
     async with engine.connect() as conn:
         result = await query(conn, USER_QUERY.replace("SELECT u.id", "SELECT s.audience, s.mcp_scopes, u.id") + """
             JOIN sessions s ON s.user_id = u.id
             WHERE s.digest = :digest AND u.active AND u.granted AND NOT u.suspended AND s.expires > now()
-        """, digest=digest(token))
+            AND (s.oauth_registration IS NULL OR s.oauth_registration=:registration)
+        """, digest=digest(token), registration=registration)
         row = result.mappings().first()
     if not row:
-        raise HTTPException(401, "Session unavailable")
+        raise HTTPException(401, "Session unavailable", headers=headers)
     user = dict(row)
     if user["audience"] != "mcp":
         del user["mcp_scopes"]
@@ -282,7 +296,7 @@ async def events(actor=Depends(admin)):
 
 @router.post("/users")
 async def create_user(body: NewUser, actor=Depends(admin), session=Depends(authenticated)):
-    return await save_user(actor, session[2], None, body.model_dump())
+    return await save_user(actor, session[2], None, body.model_dump(exclude_unset=True))
 
 
 @router.patch("/users/{uid}")
@@ -305,6 +319,44 @@ async def lock_portal_session(conn, uid, token_digest):
         raise HTTPException(401, "Session unavailable")
 
 
+def department_values(fields, key):
+    plural = key + "s"
+    if plural in fields:
+        if key in fields or fields[plural] is None:
+            raise HTTPException(422, f"Supply only {plural} as a list")
+        return fields.pop(plural)
+    if key in fields:
+        value = fields.pop(key)
+        return [value] if value else []
+    return None
+
+
+async def save_departments(conn, uid, departments, managers):
+    if departments is not None:
+        await query(conn, """
+            DELETE FROM user_departments WHERE user_id=:uid AND department_id <> ALL(CAST(:ids AS uuid[]))
+        """, uid=uid, ids=departments)
+        await query(conn, """
+            INSERT INTO user_departments (user_id, department_id)
+            SELECT :uid, unnest(CAST(:ids AS uuid[])) ON CONFLICT DO NOTHING
+        """, uid=uid, ids=departments)
+    if managers is not None:
+        rows = await query(conn, """
+            UPDATE user_departments SET is_manager = department_id = ANY(CAST(:ids AS uuid[]))
+            WHERE user_id=:uid RETURNING department_id
+        """, uid=uid, ids=managers)
+        if not set(map(str, managers)).issubset(map(str, rows.scalars())):
+            raise HTTPException(422, "Department managers must belong to their departments")
+    # Keep the legacy columns consistent only when the membership is unambiguous.
+    await query(conn, """
+        UPDATE users SET (department_id, managed_department_id) = (
+            SELECT department_id, CASE WHEN is_manager THEN department_id END
+            FROM (SELECT *, count(*) OVER () AS total FROM user_departments WHERE user_id=:uid) d
+            WHERE total=1
+        ) WHERE id=:uid
+    """, uid=uid)
+
+
 async def save_user(actor, token_digest, uid, fields):
     if actor["managed_by"] != "local":
         raise HTTPException(403, "Only local administrators manage accounts")
@@ -322,7 +374,7 @@ async def save_user(actor, token_digest, uid, fields):
             await lock_portal_session(conn, actor["id"], token_digest)
             current = None
             if uid is not None:
-                current = (await query(conn, """SELECT department_id, managed_by,
+                current = (await query(conn, """SELECT managed_by,
                       (SELECT directory_active FROM scim_users WHERE user_id=:uid) AS directory_active
                       FROM users WHERE id = :uid FOR UPDATE""",
                                        uid=uid)).first()
@@ -337,11 +389,8 @@ async def save_user(actor, token_digest, uid, fields):
                 if "active" in fields:
                     fields["suspended"] = not fields["active"]
                     fields["active"] = fields["active"] and current.directory_active is not False
-                if "department_id" in fields and fields["department_id"] != current.department_id:
-                    fields.setdefault("managed_department_id", None)
-            department = fields.get("department_id", current.department_id if current else None)
-            if fields.get("managed_department_id") and fields["managed_department_id"] != department:
-                raise HTTPException(422, "Department managers must belong to the department")
+            departments = department_values(fields, "department_id")
+            managers = department_values(fields, "managed_department_id")
             # Column names come exclusively from the declared Pydantic fields.
             if uid is None:
                 action = "user.create"
@@ -357,6 +406,8 @@ async def save_user(actor, token_digest, uid, fields):
                     await query(conn, f"UPDATE users SET {assignments} WHERE id = :uid", uid=uid, **fields)
                 await query(conn, "DELETE FROM sessions WHERE user_id = :uid", uid=uid)
                 await query(conn, "DELETE FROM devices WHERE user_id = :uid", uid=uid)
+            if departments is not None or managers is not None:
+                await save_departments(conn, uid, departments, managers)
             if teams is not None:
                 await query(conn, """
                     DELETE FROM user_teams WHERE user_id=:uid AND team_id <> ALL(CAST(:teams AS uuid[]))
@@ -455,7 +506,7 @@ async def exchange(body: Exchange):
             raise HTTPException(403, "Invalid or expired device code")
         if not device.user_id:
             raise HTTPException(428, "Waiting for approval")
-        active = await query(conn, "SELECT id FROM users WHERE id = :uid AND active FOR UPDATE",
+        active = await query(conn, "SELECT id FROM users WHERE id = :uid AND active AND granted AND NOT suspended FOR UPDATE",
                              uid=device.user_id)
         if not active.first() or not (await query(conn, """
             DELETE FROM devices WHERE digest = :digest AND expires > clock_timestamp()

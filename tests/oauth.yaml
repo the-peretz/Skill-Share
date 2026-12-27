@@ -1,0 +1,8 @@
+services:
+  api:
+    environment:
+      PUBLIC_ORIGIN: https://skills.example.org
+      MCP_OAUTH_CLIENT_ID: desktop
+      MCP_OAUTH_REDIRECT_URI: http://127.0.0.1:8123/callback
+      SCIM_ENABLED: "true"
+      SCIM_TOKEN: disposable-test-0123456789abcdefghijklmnopqrstuvwxyz

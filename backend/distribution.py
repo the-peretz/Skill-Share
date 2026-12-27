@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from database import engine
-from identity import audit, record_read, authenticated, current_user, query
-from marketplace import catalog, package, read_release, visible_version
+from identity import lock_portal_session, audit, record_read, authenticated, current_user, query
+from marketplace import in_scope, catalog, package, read_release, visible_version
 
 router = APIRouter(prefix="/api")
 
@@ -44,7 +44,48 @@ async def installs(user=Depends(current_user)):
     async with engine.connect() as conn:
         slugs = set((await query(conn, "SELECT slug FROM installs WHERE user_id=:uid",
                                  uid=user["id"])).scalars())
-    return [s for s in await catalog(user, released_only=True) if s["slug"] in slugs]
+        assigned = set((await query(conn, """SELECT a.slug FROM department_assignments a
+            JOIN skills s ON a.slug=s.slug JOIN user_departments d ON d.department_id=s.department_id
+            WHERE d.user_id=:uid AND (s.team_id IS NULL OR EXISTS (
+                SELECT FROM user_teams t WHERE t.team_id=s.team_id AND t.user_id=d.user_id))""", uid=user["id"])).scalars())
+    result = []
+    for skill in await catalog(user, released_only=True):
+        sources = [label for label, entries in (("personal", slugs), ("department", assigned))
+                   if skill["slug"] in entries]
+        if sources:
+            result.append(dict(skill, install_sources=sources))
+    return result
+
+
+@router.get("/assignments/{slug}")
+@router.put("/assignments/{slug}")
+@router.delete("/assignments/{slug}")
+async def assignment(slug: str, request: Request, session=Depends(authenticated)):
+    audience, user, proof = session
+    if audience != "portal":
+        raise HTTPException(403, "Portal session required")
+    async with engine.begin() as conn:
+        await query(conn, "SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=user["id"])
+        await lock_portal_session(conn, user["id"], proof)
+        skill = (await query(conn, """SELECT s.team_id, s.department_id FROM skills s
+            WHERE slug=:slug AND department_id IS NOT NULL AND EXISTS
+              (SELECT FROM skill_versions v WHERE v.slug=s.slug AND v.status='released')
+            FOR UPDATE""", slug=slug)).first()
+        if not skill or not (user["is_admin"] or (
+                str(skill.department_id) in user["managed_department_ids"]
+                and in_scope(user, skill.team_id, skill.department_id))):
+            raise HTTPException(403, "A released skill and department management rights are required")
+        if request.method != "GET":
+            enable = request.method == "PUT"
+            statement = ("INSERT INTO department_assignments(slug,assigned_by) VALUES(:slug,:uid) "
+                         "ON CONFLICT DO NOTHING" if enable else
+                         "DELETE FROM department_assignments WHERE slug=:slug")
+            change = await query(conn, statement, slug=slug, uid=user["id"])
+            if change.rowcount:
+                await audit(conn, user["id"], "distribution.enable" if enable else "distribution.disable",
+                            str(skill.department_id), skill=slug, client="portal")
+        return {"enabled": bool((await query(conn, "SELECT 1 FROM department_assignments WHERE slug=:slug",
+                                             slug=slug)).first())}
 
 
 async def subscribe(user, slug, enabled, client="mcp"):
@@ -99,9 +140,9 @@ async def release(user, slug, version=None):
     raise HTTPException(404, "Version unavailable")
 
 
-def tarball(meta, files):
+def tarball(meta, files, scoped=False):
     # Keep all submitted files outside the npm package root, including any package.json.
-    metadata = {"name": meta["slug"], "version": meta["version"], "private": True}
+    metadata = {"name": ("@skill-share/" if scoped else "") + meta["slug"], "version": meta["version"], "private": True}
     entries = {"package.json": json.dumps(metadata), "manifest.json": json.dumps(meta, sort_keys=True)}
     entries.update(("skill/" + path, files[path]) for path in sorted(files))
     buffer = BytesIO()
@@ -114,24 +155,29 @@ def tarball(meta, files):
     return gzip.compress(buffer.getvalue(), mtime=0)
 
 
+@router.get("/registry/@skill-share/{slug}")
 @router.get("/registry/{slug}")
 async def packument(slug: str, request: Request, user=Depends(current_user)):
     meta, files = await read_release(user, slug)
-    blob = await asyncio.to_thread(tarball, meta, files)
+    scoped = request.url.path.startswith("/api/registry/@skill-share/")
+    blob = await asyncio.to_thread(tarball, meta, files, scoped)
     version = meta["version"]
     base = PUBLIC_ORIGIN or str(request.base_url).rstrip("/")
-    path = request.app.url_path_for("npm_download", slug=slug, filename=f"{slug}-{version}.tgz")
+    name = ("@skill-share/" if scoped else "") + slug
+    path = f"/api/registry/{name}/-/{slug}-{version}.tgz"
     url = base + path
     digest = base64.b64encode(hashlib.sha512(blob).digest()).decode()
-    entry = {"name": slug, "version": version, "dist": {"tarball": str(url), "integrity": "sha512-" + digest}}
-    return {"name": slug, "dist-tags": {"latest": version}, "versions": {version: entry}}
+    entry = {"name": name, "version": version, "dist": {"tarball": str(url), "integrity": "sha512-" + digest}}
+    return {"name": name, "dist-tags": {"latest": version}, "versions": {version: entry}}
 
 
+@router.get("/registry/@skill-share/{slug}/-/{filename}")
 @router.get("/registry/{slug}/-/{filename}")
-async def npm_download(slug: str, filename: str, user=Depends(current_user)):
+async def npm_download(slug: str, filename: str, request: Request, user=Depends(current_user)):
     if not filename.startswith(slug + "-") or not filename.endswith(".tgz"):
         raise HTTPException(404, "Package unavailable")
     meta, files = await release(user, slug, filename[len(slug) + 1:-4])
-    blob = await asyncio.to_thread(tarball, meta, files)
+    scoped = request.url.path.startswith("/api/registry/@skill-share/")
+    blob = await asyncio.to_thread(tarball, meta, files, scoped)
     await record_read(user, slug, "skill.download", meta["version"], "npm")
     return Response(blob, media_type="application/octet-stream")

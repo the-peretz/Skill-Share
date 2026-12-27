@@ -89,3 +89,19 @@ Only administrators may grant or use reviewer access. Author and reviewer are in
 ## Tests
 
 Run `python3 tests/distribution_files.py` then `python3 tests/distribution_smoke.py` with Docker Compose and npm on PATH. The smoke test creates a temporary client home and disposable model and database, approves a real device code via the portal API, checks authorization and integrity across transports, and tears down its Compose project.
+
+## Department distribution
+
+An administrator or eligible department manager can assign a released department skill on its detail page. Members see the assignment in My installs. The next `skill-share sync` downloads eligible releases. If the skill also requires a team, the recipient must belong to both groups, including administrators. Personal installs and department assignments are independent. Removing a personal subscription leaves an active assignment in effect. Stopping distribution or losing access never removes previously downloaded files.
+
+## Preview client configuration
+
+```sh
+skill-share --origin https://skills.example.org configure --marketplace OWNER/REPOSITORY
+skill-share --origin https://skills.example.org configure --marketplace OWNER/REPOSITORY --apply
+skill-share configure --undo
+```
+
+Omit the marketplace argument unless you have a trusted GitHub repository containing a Claude Code plugin marketplace. Preview lists the files that would change. Apply adds the HTTP MCP server to ~/.claude.json, optionally registers the marketplace in ~/.claude/settings.json, and scopes npm requests for @skill-share packages to the deployment in ~/.npmrc. The default npm registry stays unchanged. Configure [MCP OAuth](oauth.md) for the client first. For npm, supply a valid CLI bearer through the SKILL_SHARE_NPM_TOKEN environment variable using a secret manager. No token is embedded in the configuration. Run `npm pack @skill-share/meeting-summary@latest --ignore-scripts` to download an accessible release.
+
+Undo requires unchanged managed files. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets. Resolve conflicts manually before retrying.

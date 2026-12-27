@@ -43,6 +43,7 @@ class Policy(Input):
     group_claim: str = Field(default="groups", pattern=r"^[a-zA-Z0-9_:-]+(\.[a-zA-Z0-9_:-]+)*$", max_length=128)
     binding_claim: str = Field(default="", pattern=r"^[a-zA-Z0-9_:-]*$", max_length=128)
     create_users: bool = False
+    allow_multiple_departments: bool = False
     enroll: list[UUID] = Field(default_factory=list, max_length=1000)
     confirm_admin: bool = False
     confirm_binding: bool = False
@@ -64,7 +65,7 @@ def resolve(policy, values):
         return [], "Missing or invalid groups"
     groups = set(values)
     matches = [rule for rule in policy.rules if rule.group in groups]
-    if len({r.department for r in matches if r.department}) > 1:
+    if not policy.allow_multiple_departments and len({r.department for r in matches if r.department}) > 1:
         return [], "Conflicting departments"
     return matches, "Matched" if matches else "No mapped group"
 
@@ -74,23 +75,27 @@ async def revoke(conn, uid):
     await query(conn, "DELETE FROM devices WHERE user_id=:uid", uid=uid)
 
 
+def department_grants(rules):
+    return dict(department_ids=sorted({str(r.department) for r in rules if r.department}),
+                managed_department_ids=sorted({str(r.department) for r in rules if r.department and r.manager}))
+
+
 async def apply(conn, uid, mode, rules, *, force=False):
     user = await ident.user_by_id(conn, uid)
     teams = sorted({str(r.team) for r in rules if r.team})
     managers = sorted({str(r.team) for r in rules if r.team and r.manager})
-    dept = next((str(r.department) for r in rules if r.department), None)
-    manager = dept if any(r.manager and r.department for r in rules) else None
+    departments = department_grants(rules)
     admin = mode == "oidc" and any(r.admin for r in rules)
     allowed = mode == "local" or bool(rules)
     matched = sorted({r.group for r in rules})
     expected = dict(managed_by=mode, granted=allowed, team_ids=teams, managed_team_ids=managers,
-                    department_id=dept, managed_department_id=manager, is_admin=admin)
+                    is_admin=admin, **departments)
     changed = any(user[k] != v for k, v in expected.items())
     await query(conn, """UPDATE users SET managed_by=:mode, granted=:allowed, matched=:matched,
-        synced_at=clock_timestamp(), is_admin=:admin, department_id=:dept,
-        managed_department_id=:manager WHERE id=:uid""", uid=uid, mode=mode, allowed=allowed,
-        matched=matched, admin=admin, dept=dept, manager=manager)
+        synced_at=clock_timestamp(), is_admin=:admin WHERE id=:uid""", uid=uid, mode=mode,
+        allowed=allowed, matched=matched, admin=admin)
     if force or changed:
+        await ident.save_departments(conn, uid, departments["department_ids"], departments["managed_department_ids"])
         await query(conn, "DELETE FROM user_teams WHERE user_id=:uid", uid=uid)
         for team in teams:
             await query(conn, "INSERT INTO user_teams(user_id,team_id,is_manager) VALUES(:u,:t,:m)",
@@ -191,7 +196,7 @@ async def impact(conn, p):
         if mode in ("scim", "combined"):
             rules, reason = resolve(p, await groups_for(conn, row.id))
         result.append(dict(id=str(row.id), email=row.email, before=row.managed_by, after=mode,
-                           reason=reason, matched=sorted({r.group for r in rules})))
+                           reason=reason, matched=sorted({r.group for r in rules}), **department_grants(rules)))
     return result
 
 

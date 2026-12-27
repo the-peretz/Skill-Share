@@ -56,6 +56,23 @@ def exercise(origin):
     member = call("login", account)["token"]
     assert call("me", bearer=member) == user
     assert user["team_ids"] == [team["id"]] and user["department_id"] == department["id"]
+    first = department["id"]
+    second = call("departments", {"name": "Sales"}, admin)["id"]
+    assert user["department_ids"] == [first] and user["managed_department_ids"] == []
+    path = f"users/{user['id']}"
+    call(path, {"managed_department_ids": [second]}, admin, 422, "PATCH")
+    call(path, {"department_id": first, "department_ids": [second]}, admin, 422, "PATCH")
+    changed = call(path, {"department_ids": [first, second],
+                          "managed_department_ids": [second]}, admin, method="PATCH")
+    assert set(changed["department_ids"]) == {first, second}
+    assert changed["managed_department_ids"] == [second]
+    assert changed["department_id"] is None and changed["managed_department_id"] is None
+    call("me", bearer=member, status=401)
+    member = call("login", account)["token"]
+    call(path, {"department_ids": [first]}, admin, method="PATCH")
+    call("me", bearer=member, status=401)
+    member = call("login", account)["token"]
+    assert call("me", bearer=member) == user
     call("users", bearer=member, status=403)
     call("audit", bearer=member, status=403)
     call("teams", {"name": "Test"}, member, 403)
@@ -74,6 +91,12 @@ def exercise(origin):
     call(f"users/{user['id']}", {"active": True}, admin, method="PATCH")
     call("me", bearer=member, status=401)
     assert len(call("users", bearer=admin)) == 2
+    multiple = call("users", dict(account, name="Lead", email="lead@example.org",
+                                  department_ids=[first, second], managed_department_ids=[first, second]), admin)
+    assert multiple["department_ids"] == multiple["managed_department_ids"] == sorted([first, second])
+    single = call(f"users/{multiple['id']}", {"department_id": second}, admin, method="PATCH")
+    assert single["department_ids"] == single["managed_department_ids"] == [second]
+    assert single["department_id"] == single["managed_department_id"] == second
     assert len(call("audit", bearer=admin)) >= 5
     for audience in ("cli", "mcp"):
         device = call("device", {"audience": audience})
