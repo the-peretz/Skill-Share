@@ -5,7 +5,6 @@
 .env.*
 !.env.example
 
-
 .migration/
 
 __pycache__/
@@ -20,3 +19,6 @@ dist/
 *.egg-info/
 coverage/
 compose.model.yaml
+
+# Local distributions
+/releases/

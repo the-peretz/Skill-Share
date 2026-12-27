@@ -63,9 +63,10 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 - [Community imports, GitHub and Slack](docs/connectors.md)
 - [External PostgreSQL, S3 and Terraform](deployment/README.md)
 - [Migration inventory and compatibility boundaries](docs/migration.md)
+- [Local verification results and release boundaries](docs/preview.md)
 - [Running the verification suite](docs/verification.md)
 - [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md) and [community expectations](CODE_OF_CONDUCT.md)
 
 ## License
 
-The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. No private tenant data or model weights are included.
+The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution. No private tenant data or model weights are included.
