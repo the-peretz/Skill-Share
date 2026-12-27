@@ -11,6 +11,8 @@ Share AI skills inside your organization. Submit a folder of instructions and ex
 For an existing preview installation, [back up and upgrade the database first](docs/operations.md). For a fresh install, start with a running Docker engine and Compose v2.20 or later. The first build downloads public images and dependencies. No cloud account, external identity provider or paid AI key is required to start.
 
 ```sh
+git clone https://github.com/the-peretz/Skill-Share.git
+cd Skill-Share
 docker compose up -d --build --wait
 docker compose exec -T api python -m identity
 ```
