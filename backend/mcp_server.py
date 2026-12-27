@@ -227,7 +227,7 @@ async def endpoint(request: Request, user=Depends(mcp_user)):
         version = params.get("protocolVersion")
         result = {"protocolVersion": version if version in PROTOCOLS else PROTOCOLS[0],
                   "capabilities": {"tools": {}, "resources": {}},
-                  "serverInfo": {"name": "skill-share", "version": "0.2.0"}}
+                  "serverInfo": {"name": "skill-share", "version": "0.3.0"}}
     elif method in ("ping", "resources/templates/list"):
         result = {} if method == "ping" else {"resourceTemplates": []}
     elif method == "tools/list":

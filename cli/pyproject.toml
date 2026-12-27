@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skill-share"
-version = "0.2.0"
+version = "0.3.0"
 description = "Install verified releases from a Skill-Share deployment"
 requires-python = ">=3.10"
 

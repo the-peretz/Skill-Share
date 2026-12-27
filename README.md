@@ -91,6 +91,6 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 
 The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution. No private tenant data or model weights are included.
 
-## Workflows in this source branch
+## Workflows in 0.3.0
 
-Open **Guide** for setup and **Groups** to see department and team releases. Authors can save private drafts, import archives and review proposed test cases, supporting files and repairs. Administrators can configure notifications, review public sources and manage automatic installs. See [workflow coverage](docs/parity.md), [MCP OAuth](docs/oauth.md) and the [optional AWS stack](deployment/terraform/stack/README.md). These changes are unreleased.
+Open **Guide** for setup and **Groups** to see department and team releases. Authors can save private drafts, import archives and review proposed test cases, supporting files and repairs. Administrators can configure notifications, review public sources and manage automatic installs. See [workflow coverage](docs/parity.md), [MCP OAuth](docs/oauth.md) and the [optional AWS stack](deployment/terraform/stack/README.md).

@@ -1,6 +1,6 @@
 # Workflow coverage
 
-This source branch extends the 0.2.0 preview. The public release remains a separate snapshot. Installations have their own schemas, account IDs and credentials. Back up before upgrading and keep existing provider secrets and private packages out of a public source tree.
+Version 0.3.0 extends the 0.2.0 preview. Installations have their own schemas, account IDs and credentials. Back up before upgrading and keep existing provider secrets and private packages out of a public source tree.
 
 | Workflow | Where to start | Boundaries |
 | --- | --- | --- |
