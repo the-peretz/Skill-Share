@@ -39,6 +39,11 @@ def managers(call, admin, owner, body, first):
     assert call(first, manager)["files"] == body["files"]
     assert call(first + "/review", manager, dict(approve, feedback="Ready after checks"))["status"] == "pending"
     assert call(first, owner)["feedback"] == "Ready after checks"
+    call("access/report?skill=summary", manager, status=403)
+    report = call("access/report?skill=summary&user=" + lead["id"], admin)
+    assert report["items"][0]["drafts"] and report["items"][0]["reviewer"]
+    activity = call("access/activity?skill=summary&action=skill.approved&actor=" + lead["id"], admin)
+    assert activity["items"][0]["client"] == "portal"
     call(first + "/retry", manager, {})
     update = dict(body, version="1.1.0")
     for audience, scopes in (("cli", []), ("mcp", ["author"])):

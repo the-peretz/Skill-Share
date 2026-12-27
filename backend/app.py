@@ -19,6 +19,9 @@ import distribution
 import mcp_server
 import worker
 import federation
+import provider
+import reporting
+import access
 import scim
 
 
@@ -39,6 +42,7 @@ async def lifespan(app: FastAPI):
         else:
             await connection.run_sync(migrate)
         await gateway.configure(connection)
+        await provider.initialize(connection)
     tasks = [asyncio.create_task(work()) for work in (worker.run, connectors.run)]
     try:
         yield
@@ -55,6 +59,9 @@ app.include_router(identity.router)
 app.include_router(gateway.router)
 app.include_router(connectors.router)
 app.include_router(federation.router)
+app.include_router(provider.router)
+app.include_router(reporting.router)
+app.include_router(access.router)
 app.include_router(scim.router)
 app.add_exception_handler(scim.SCIMError, scim.error_response)
 app.include_router(marketplace.router)

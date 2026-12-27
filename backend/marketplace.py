@@ -205,6 +205,7 @@ async def detail(slug: str, user=Depends(identity.current_user), auth=Depends(id
     rows = await catalog(user, released_only=auth[0] != "portal", slug=slug)
     if not rows:
         raise HTTPException(404, "Skill unavailable")
+    await identity.record_read(user, slug, "skill.view", rows[0]["latest"]["version"], auth[0])
     return rows[0]
 
 
@@ -213,6 +214,7 @@ async def inspection(slug: str, vid: UUID, user=Depends(identity.current_user),
                      auth=Depends(identity.authenticated)):
     version = await visible_version(user, slug, vid, auth[0] != "portal")
     _, files, cases = await package(vid)
+    await identity.record_read(user, slug, "skill.view", version["version"], auth[0])
     return dict(version, files=files, cases=cases)
 
 
@@ -222,12 +224,13 @@ async def manifest(slug: str, user=Depends(identity.current_user)):
 
 
 @router.get("/skills/{slug}/download")
-async def download(slug: str, user=Depends(identity.current_user)):
+async def download(slug: str, user=Depends(identity.current_user), auth=Depends(identity.authenticated)):
     meta, files = await read_release(user, slug)
     buffer = BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
         for path, content in files.items():
             archive.writestr(path, content)
+    await identity.record_read(user, slug, "skill.download", meta["version"], auth[0])
     filename = f"{slug}-{meta['version']}.zip"
     return Response(buffer.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -279,7 +282,8 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
                                  manifest=json.dumps(storage.manifest(body.files)),
                                  cases=json.dumps([case.model_dump() for case in body.cases]))
             await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
-            await audit(conn, user["id"], "skill.submit", str(vid))
+            await audit(conn, user["id"], "skill.submit", str(vid), skill=body.slug,
+                        version=body.version, client="mcp" if "mcp_scopes" in user else "portal")
             try:
                 await asyncio.to_thread(storage.store.put, vid, body.files)
             except Exception:
@@ -340,7 +344,8 @@ async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.curre
                 feedback=:feedback WHERE id=:id
         """, id=vid, actor=approver, decision=body.decision, feedback=body.feedback,
                            status="rejected" if body.decision == "rejected" else "pending")
-        await audit(conn, user["id"], "skill." + body.decision, str(vid))
+        await audit(conn, user["id"], "skill." + body.decision, str(vid), skill=slug,
+                    version=row["version"], client="mcp" if "mcp_scopes" in user else "portal")
         await activate(conn, slug, vid)
         return version_info(await latest(conn, slug), user, show_feedback=True)
 

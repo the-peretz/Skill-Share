@@ -10,7 +10,7 @@ The output is a setup secret valid for ten minutes. Issuing another one replaces
 
 ## HTTP contract
 
-All paths below use the `/api` prefix. Send JSON request bodies. Setup and login return `{token, user}`. Send the token on each authenticated request in the `Authorization: Bearer <token>` header. Tokens expire after 12 hours. The server accepts no authentication cookies. Browser clients should keep tokens in memory, use the same origin and discard tokens on logout or HTTP 401. Use HTTPS beyond loopback.
+All paths below use the `/api` prefix. Send JSON request bodies. Setup and login return `{token, user}`. Send the token on each authenticated request in the `Authorization: Bearer <token>` header. Local tokens expire after 12 hours. [Managed sessions](federation.md) have a one-hour deadline shared with approved device credentials. The server accepts no authentication cookies. Browser clients should keep tokens in memory, use the same origin and discard tokens on logout or HTTP 401. Use HTTPS beyond loopback.
 
 | Request | Access and behavior |
 | --- | --- |

@@ -1,5 +1,7 @@
 # Workflow parity audit
 
+The tables describe the initial preview. The subsequent [Identity & Access implementation](federation.md) adds SCIM Groups, OIDC configuration, effective access reporting and filtered activity.
+
 This review compares the initial public preview against the fixed reference inventory. It covers user workflows and static route and command inspection. No tenant data, private services or live providers were used. The two installations have distinct schemas, credentials and package identities.
 
 | Workflow | Available in the initial preview | Difference and release impact |

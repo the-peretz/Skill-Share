@@ -95,15 +95,15 @@ async def query(conn, statement, **params):
     return await conn.execute(text(statement), params)
 
 
-async def audit(conn, user_id, action, detail):
+async def audit(conn, user_id, action, detail, *, skill=None, version=None, client=None):
     await query(conn, """
-        INSERT INTO audit_events (user_id, action, detail)
-        VALUES (:actor, :action, :detail)
-    """, actor=user_id, action=action, detail=detail)
+        INSERT INTO audit_events (user_id, action, detail, skill, version, client)
+        VALUES (:actor, :action, :detail, :skill, :version, :client)
+    """, actor=user_id, action=action, detail=detail, skill=skill, version=version, client=client)
 
 
 USER_QUERY = """
-    SELECT u.id::text AS id, u.name, u.email, u.is_admin, u.active,
+    SELECT u.id::text AS id, u.name, u.email, u.is_admin, u.active, u.managed_by, u.granted, u.suspended,
            u.department_id::text AS department_id, u.managed_department_id::text,
            ARRAY(SELECT team_id::text FROM user_teams
                  WHERE user_id = u.id AND is_manager ORDER BY team_id) AS managed_team_ids,
@@ -118,13 +118,15 @@ async def user_by_id(conn, uid):
     return dict(result.mappings().one())
 
 
-async def new_session(conn, uid, audience="portal", scopes=()):
+async def new_session(conn, uid, audience="portal", scopes=(), deadline=None):
     token = secrets.token_urlsafe()
     await query(conn, "DELETE FROM sessions WHERE expires <= now()")
     await query(conn, """
         INSERT INTO sessions (digest, user_id, audience, expires, mcp_scopes)
-        VALUES (:digest, :uid, :audience, now() + interval '12 hours', :scopes)
-    """, digest=digest(token), uid=uid, audience=audience, scopes=list(scopes))
+        SELECT :digest, id, :audience, COALESCE(CAST(:deadline AS timestamptz),
+               now() + CASE WHEN managed_by='local' THEN interval '12 hours' ELSE interval '1 hour' END),
+               :scopes FROM users WHERE id=:uid AND active AND granted AND NOT suspended
+    """, digest=digest(token), uid=uid, audience=audience, scopes=list(scopes), deadline=deadline)
     return {"token": token, "user": await user_by_id(conn, uid)}
 
 
@@ -135,7 +137,7 @@ async def authenticated(request: Request):
     async with engine.connect() as conn:
         result = await query(conn, USER_QUERY.replace("SELECT u.id", "SELECT s.audience, s.mcp_scopes, u.id") + """
             JOIN sessions s ON s.user_id = u.id
-            WHERE s.digest = :digest AND u.active AND s.expires > now()
+            WHERE s.digest = :digest AND u.active AND u.granted AND NOT u.suspended AND s.expires > now()
         """, digest=digest(token))
         row = result.mappings().first()
     if not row:
@@ -257,7 +259,7 @@ async def login(body: Login):
     async with engine.begin() as conn:
         if not row or not (await query(conn, """
             SELECT id FROM users WHERE id = :uid AND active AND password_hash = :hashed
-            AND email = :email FOR UPDATE
+            AND email = :email AND granted AND NOT suspended AND managed_by IN ('local','scim') FOR UPDATE
         """, uid=row.id, hashed=row.password_hash, email=body.email)).first():
             raise HTTPException(401, "Invalid credentials")
         await audit(conn, row.id, "login", "portal")
@@ -304,6 +306,8 @@ async def lock_portal_session(conn, uid, token_digest):
 
 
 async def save_user(actor, token_digest, uid, fields):
+    if actor["managed_by"] != "local":
+        raise HTTPException(403, "Only local administrators manage accounts")
     teams = fields.pop("team_ids", None)
     managed = fields.pop("managed_team_ids", None)
     if "password" in fields:
@@ -318,10 +322,21 @@ async def save_user(actor, token_digest, uid, fields):
             await lock_portal_session(conn, actor["id"], token_digest)
             current = None
             if uid is not None:
-                current = (await query(conn, "SELECT department_id FROM users WHERE id = :uid FOR UPDATE",
+                current = (await query(conn, """SELECT department_id, managed_by,
+                      (SELECT directory_active FROM scim_users WHERE user_id=:uid) AS directory_active
+                      FROM users WHERE id = :uid FOR UPDATE""",
                                        uid=uid)).first()
                 if not current:
                     raise HTTPException(404, "Account unavailable")
+                if current.managed_by != "local":
+                    allowed = {"active", "password_hash"} if current.managed_by == "scim" else {"active"}
+                    if teams is not None or managed is not None or fields.keys() - allowed:
+                        raise HTTPException(409, "Directory-managed account. Use Identity & Access.")
+                if current.directory_active is not None and fields.get("is_admin"):
+                    raise HTTPException(409, "SCIM accounts cannot be administrators")
+                if "active" in fields:
+                    fields["suspended"] = not fields["active"]
+                    fields["active"] = fields["active"] and current.directory_active is not False
                 if "department_id" in fields and fields["department_id"] != current.department_id:
                     fields.setdefault("managed_department_id", None)
             department = fields.get("department_id", current.department_id if current else None)
@@ -416,10 +431,12 @@ async def approve(body: Approval, session=Depends(authenticated)):
         await query(conn, "SELECT id FROM users WHERE id = :uid FOR UPDATE", uid=user["id"])
         await lock_portal_session(conn, user["id"], token_digest)
         result = await query(conn, """
-            UPDATE devices SET user_id = :uid, mcp_scopes = :scopes
+            UPDATE devices SET user_id = :uid, mcp_scopes = :scopes,
+              session_deadline=(SELECT s.expires FROM sessions s JOIN users u ON s.user_id=u.id
+                  WHERE s.digest=:portal AND u.managed_by <> 'local')
             WHERE code_digest = :code AND audience = :audience
                 AND user_id IS NULL AND expires > now() RETURNING digest
-        """, scopes=scopes, code=digest(body.user_code.upper()), audience=body.audience, uid=user["id"])
+        """, portal=token_digest, scopes=scopes, code=digest(body.user_code.upper()), audience=body.audience, uid=user["id"])
         if not result.first():
             raise HTTPException(403, "Invalid or expired device code")
         await audit(conn, user["id"], "device.approve", " ".join([body.audience, *scopes]))
@@ -430,7 +447,7 @@ async def approve(body: Approval, session=Depends(authenticated)):
 async def exchange(body: Exchange):
     async with engine.begin() as conn:
         result = await query(conn, """
-            SELECT user_id, mcp_scopes FROM devices
+            SELECT user_id, mcp_scopes, session_deadline FROM devices
             WHERE digest = :digest AND audience = :audience AND expires > now()
         """, digest=digest(body.device_code), audience=body.audience)
         device = result.first()
@@ -441,12 +458,18 @@ async def exchange(body: Exchange):
         active = await query(conn, "SELECT id FROM users WHERE id = :uid AND active FOR UPDATE",
                              uid=device.user_id)
         if not active.first() or not (await query(conn, """
-            DELETE FROM devices WHERE digest = :digest AND expires > now() RETURNING user_id
+            DELETE FROM devices WHERE digest = :digest AND expires > clock_timestamp()
+                AND (session_deadline IS NULL OR session_deadline > clock_timestamp()) RETURNING user_id
         """, digest=digest(body.device_code))).first():
             raise HTTPException(403, "Device unavailable")
         await audit(conn, device.user_id, "device.exchange", body.audience)
-        return await new_session(conn, device.user_id, body.audience, device.mcp_scopes)
+        return await new_session(conn, device.user_id, body.audience, device.mcp_scopes, device.session_deadline)
 
 
 if __name__ == "__main__":
     asyncio.run(issue_setup())
+
+
+async def record_read(user, slug, action, version, client):
+    async with engine.begin() as conn:
+        await audit(conn, user["id"], action, slug, skill=slug, version=version, client=client)

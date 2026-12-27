@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from database import engine
-from identity import audit, current_user, query
+from identity import audit, record_read, authenticated, current_user, query
 from marketplace import catalog, package, read_release, visible_version
 
 router = APIRouter(prefix="/api")
@@ -47,27 +47,29 @@ async def installs(user=Depends(current_user)):
     return [s for s in await catalog(user, released_only=True) if s["slug"] in slugs]
 
 
-async def subscribe(user, slug, enabled):
+async def subscribe(user, slug, enabled, client="mcp"):
+    version = None
     if enabled:
-        await visible_version(user, slug)
+        version = (await visible_version(user, slug))["version"]
         statement = "INSERT INTO installs VALUES (:uid,:slug) ON CONFLICT DO NOTHING"
     else:
         statement = "DELETE FROM installs WHERE user_id=:uid AND slug=:slug"
     async with engine.begin() as conn:
         change = await query(conn, statement, uid=user["id"], slug=slug)
         if change.rowcount:
-            await audit(conn, user["id"], "install" if enabled else "uninstall", slug)
+            await audit(conn, user["id"], "install" if enabled else "uninstall", slug,
+                        skill=slug, version=version, client=client)
     return {"ok": True}
 
 
 @router.put("/installs/{slug}")
-async def install(slug: str, user=Depends(current_user)):
-    return await subscribe(user, slug, True)
+async def install(slug: str, user=Depends(current_user), auth=Depends(authenticated)):
+    return await subscribe(user, slug, True, auth[0])
 
 
 @router.delete("/installs/{slug}")
-async def uninstall(slug: str, user=Depends(current_user)):
-    return await subscribe(user, slug, False)
+async def uninstall(slug: str, user=Depends(current_user), auth=Depends(authenticated)):
+    return await subscribe(user, slug, False, auth[0])
 
 
 @router.get("/registry")
@@ -130,4 +132,6 @@ async def npm_download(slug: str, filename: str, user=Depends(current_user)):
     if not filename.startswith(slug + "-") or not filename.endswith(".tgz"):
         raise HTTPException(404, "Package unavailable")
     meta, files = await release(user, slug, filename[len(slug) + 1:-4])
-    return Response(await asyncio.to_thread(tarball, meta, files), media_type="application/octet-stream")
+    blob = await asyncio.to_thread(tarball, meta, files)
+    await record_read(user, slug, "skill.download", meta["version"], "npm")
+    return Response(blob, media_type="application/octet-stream")

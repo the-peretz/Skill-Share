@@ -715,3 +715,25 @@ footer svg {
     grid-template-columns: 1fr;
   }
 }
+
+.identity fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.identity button[aria-pressed="true"] {
+  color: var(--lime);
+  border-color: #648e3d;
+  background: #25331f;
+}
+.identity .row input[type="checkbox"] {
+  flex: none;
+}
+.identity label.row {
+  flex-wrap: nowrap;
+}
+.identity select,
+.identity input {
+  min-width: 0;
+}

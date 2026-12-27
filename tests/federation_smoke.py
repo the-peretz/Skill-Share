@@ -68,11 +68,17 @@ async def exercise():
     await call(users, dict(data, is_admin=True), token, 400)
     user = await call(users, data, token, 201)
     await call(users, data, token, 409)
+    await call("/scim/v2/Groups", auth=token)
+    await call("/api/access/policy", auth=admin)
+    await directory_exercise(call, token, admin, user)
     path = users + "/" + user["id"]
     assert (await call(users + '?filter=userName eq "member@example.org"', auth=token))["Resources"] == [user]
     assert (await call(path, data, token, method="PUT"))["id"] == user["id"]
 
     def provider(request):
+        if "well-known" in request.url.path:
+            return httpx.Response(200, json=dict(issuer=issuer, authorization_endpoint=issuer+"/authorize",
+                    token_endpoint=issuer+"/token", jwks_uri=issuer+"/keys"))
         if request.url.path == "/keys":
             return httpx.Response(200, json={"keys": [dict(jwk, kid="1")]})
         assert str(request.url) == config["OIDC_TOKEN_URL"]
@@ -82,8 +88,11 @@ async def exercise():
         signed = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "1"})
         return httpx.Response(200, json={"id_token": signed})
 
-    async def login(status, expired=False, **override):
+    async def login(status, expired=False, deferred=False, resume=None, **override):
         nonlocal flow, claims
+        if resume:
+            flow, claims, body = resume
+            return await call("/api/oidc/finish", body, status=status)
         start = await call("/api/oidc/start", method="POST")
         flow = parse_qs(urlsplit(start["url"]).query)
         assert flow["response_mode"] == ["fragment"] and flow["code_challenge_method"] == ["S256"]
@@ -93,6 +102,8 @@ async def exercise():
                       nonce=flow["nonce"][0], email=data["userName"], is_admin=True)
         claims.update(override)
         body = dict(state=flow["state"][0], code="synthetic", proof=start["proof"])
+        if deferred:
+            return flow, claims, body
         callback = "/api/oidc/finish"
         await call(callback, dict(body, proof="wrong"), status=403)
         if expired:
@@ -105,6 +116,8 @@ async def exercise():
     flow = claims = None
     link = "/api/users/" + user["id"] + "/oidc"
     mapping = dict(issuer=issuer, subject="member")
+    with patch("asyncio.BaseEventLoop.getaddrinfo", return_value=[(0,0,0,0,("127.0.0.1",443))]):
+        await call("/api/oidc/start", method="POST", status=503)
     with patch.object(federation, "transport", httpx.MockTransport(provider)):
         await login(403)
         await call(link, mapping, admin, method="PUT")
@@ -122,14 +135,22 @@ async def exercise():
         await call(path, patch_body, token, method="PATCH")
         await call("/api/me", auth=member, status=401)
         await login(403)
-        await call(path, data, token, method="PUT")
+        await call(path, dict(data, active=True), token, method="PUT")
         await call("/api/device/token", dict(audience="cli", device_code=device["device_code"]), status=403)
         member = await login(200)
         await call(link, auth=admin, method="DELETE")
         await call("/api/me", auth=member, status=401)
         await login(403)
+        trial = await call("/api/access/provider/test", dict(binding_claim="directory_id"), admin)
+        flow = parse_qs(urlsplit(trial["url"]).query)
+        claims.update(sub="new-subject", directory_id="123", nonce=flow["nonce"][0])
+        trial_result = await call("/api/access/provider/finish",
+            dict(state=flow["state"][0], code="trial", proof=trial["proof"]), admin)
+        assert trial_result["binding_verified"]
+        await managed(call, client, admin, token, user, login)
         await call(path, auth=token, method="DELETE", status=204)
         await call(path, auth=token, status=404)
+    await provider_test(call, admin, issuer, jwk, key)
     await client.aclose()
 
 
@@ -148,7 +169,10 @@ if __name__ == "__main__":
             compose("up", "--build", "--wait", "--wait-timeout", "60", "api", timeout=240)
             subprocess.run(["docker", "compose", "-p", PROJECT, "exec", "-T", "api",
                             "python", "-", "--inside"], cwd=ROOT, check=True, timeout=35,
-                           input=(ROOT / "tests/federation_smoke.py").read_bytes())
+                           input=((ROOT / "tests/scim_contract.py").read_bytes() + b"\ndirectory_exercise=exercise\n"
+                                  + (ROOT / "tests/provider_contract.py").read_bytes() + b"\n"
+                                  + (ROOT / "tests/access_contract.py").read_bytes() + b"\n"
+                                  + (ROOT / "tests/federation_smoke.py").read_bytes()))
         finally:
             compose("down", "--volumes", "--rmi", "local", timeout=60)
         print("Federation smoke test passed")

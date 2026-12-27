@@ -103,6 +103,7 @@ async def workflow(user, name, args):
         version = await marketplace.visible_version(actor, body.slug, body.version_id, released_only=False)
         if name == "inspect":
             _, files, cases = await marketplace.package(body.version_id)
+            await identity.record_read(user, body.slug, "skill.view", version["version"], "mcp")
             return dict(version, files=files, cases=cases)
         return version
     if name == "pending":
@@ -130,6 +131,7 @@ async def resource(user, uri):
 
 async def contents(user, slug):
     meta, files = await release(user, slug)
+    await identity.record_read(user, slug, "skill.download", meta["version"], "mcp")
     return {"manifest": meta, "files": files}
 
 
@@ -140,7 +142,9 @@ async def tool(user, name, args):
         return [s for s in await catalog(user, released_only=True)
                 if any(term in s[k].casefold() for k in ("slug", "name", "description"))]
     if name == "details":
-        return await details(user, slug)
+        item = await details(user, slug)
+        await identity.record_read(user, slug, "skill.view", item["latest"]["version"], "mcp")
+        return item
     if name == "versions":
         return (await details(user, slug))["versions"]
     if name == "files":

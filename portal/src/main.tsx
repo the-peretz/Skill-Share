@@ -1,3 +1,4 @@
+import { IdentityAccess } from "./access";
 import { Gateway } from "./gateway";
 import { Deliveries } from "./connectors";
 import { SingleSignOn } from "./federation";
@@ -5,6 +6,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Cable,
+  KeyRound,
   Send,
   Compass,
   Download,
@@ -166,6 +168,7 @@ const links: [string, string, LucideIcon][] = [
 ];
 const management: [string, string, LucideIcon][] = [
   ["review", "Review queue", ShieldCheck],
+  ["access", "Identity & Access", KeyRound],
   ["admin", "Administration", Users],
   ["gateway", "LLM gateway", Cable],
   ["deliveries", "Deliveries", Send],
@@ -190,7 +193,10 @@ function Portal(w: Workspace) {
     .filter(Boolean);
   const user = w.user;
   const allowed = management.filter(
-    ([key]) => user.is_admin || (key === "review" && role(user) === "Manager"),
+    ([key]) =>
+      (user.is_admin &&
+        (key !== "admin" || (user.managed_by ?? "local") === "local")) ||
+      (key === "review" && role(user) === "Manager"),
   );
   function nav(items: typeof links) {
     return items.map(([key, name, Icon]) => (
@@ -238,6 +244,8 @@ function Portal(w: Workspace) {
         return <Device w={w} />;
       case "account":
         return <Account w={w} />;
+      case "access":
+        return <IdentityAccess w={w} />;
       case "admin":
         return <Admin w={w} />;
       case "gateway":

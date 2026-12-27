@@ -190,6 +190,60 @@ function Member({
   const self = user?.id === w.user.id;
   const [department, setDepartment] = useState(user?.department_id ?? "");
   const [teams, setTeams] = useState(user?.team_ids ?? []);
+  if (user && user.managed_by && user.managed_by !== "local") {
+    const save = (fields: { active: boolean } | { password: string }) =>
+      run(async () => {
+        await w.request("/users/" + user.id, fields, "PATCH");
+        w.refresh();
+      });
+    return (
+      <section className="panel stack">
+        <h2>{user.name}</h2>
+        <p>
+          {user.email} · {user.managed_by.toUpperCase()} · {role(user)}
+        </p>
+        <p>
+          Change permissions in Identity &amp; Access. Local suspension
+          immediately ends sessions and overrides directory activation. Resuming
+          still requires an active account and a matching rule.
+        </p>
+        {feedback}
+        <div className="row">
+          <button
+            disabled={busy}
+            onClick={() => save({ active: !!user.suspended })}
+          >
+            {user.suspended ? "Resume account" : "Suspend account"}
+          </button>
+          <button onClick={close}>Back to accounts</button>
+        </div>
+        {user.managed_by === "scim" && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save({
+                password: String(new FormData(e.currentTarget).get("password")),
+              });
+            }}
+          >
+            <label>
+              New local password
+              <input
+                type="password"
+                name="password"
+                required
+                minLength={12}
+                maxLength={256}
+                autoComplete="new-password"
+              />
+            </label>
+            <button disabled={busy}>Reset password and end sessions</button>
+          </form>
+        )}
+      </section>
+    );
+  }
   async function submit(data: FormData) {
     const fields = {
       name: data.get("name"),
@@ -397,7 +451,18 @@ export function Admin({ w }: Props) {
                       <p>{u.email}</p>
                     </div>
                     <div className="row">
-                      <code>{u.active ? role(u) : "Disabled"}</code>
+                      <code>
+                        {u.managed_by &&
+                          u.managed_by !== "local" &&
+                          u.managed_by.toUpperCase() + " · "}
+                        {u.suspended
+                          ? "Suspended"
+                          : !u.active
+                            ? "Disabled"
+                            : u.granted === false
+                              ? "No grant"
+                              : role(u)}
+                      </code>
                       <button
                         aria-label={"Edit " + u.name}
                         onClick={() => set(u)}

@@ -24,7 +24,52 @@ def journey(page, secret):
         page.locator(f'input[name="{key}"]').fill(value)
     button("Create administrator").click()
     page.get_by_text("Share the first skill", exact=True).wait_for()
-    page.get_by_role("link", name="Configure the LLM gateway").click()
+    # Exercise the real popup and callback with same-origin synthetic redirects.
+    origin = page.url.split("/#", 1)[0].rstrip("/")
+    def simulated(route):
+        path = route.request.url.split("/api/access/provider", 1)[1]
+        if path == "/test":
+            result = dict(url=origin+"/oidc/callback?state=demo&code=mock", proof="fixture")
+        elif path == "/finish":
+            assert route.request.post_data_json == dict(state="demo", code="mock", proof="fixture")
+            result = dict(ticket="sample", claims={"subject": True}, issues=[], matched=[],
+                          grants=[], mode="manual", binding_verified=False, prospective=True)
+        else:
+            result = dict(enabled=False, read_only=False, config=None, callback=origin+"/oidc/callback")
+        route.fulfill(json=result)
+    page.route("**/api/access/provider**", simulated)
+    page.locator('nav a[href="#access"]').click()
+    page.get_by_label("Issuer", exact=True).wait_for()
+    for field in ("issuer", "token_url", "jwks_url", "authorization_url"):
+        page.locator(f'input[name="{field}"]').fill("https://id.example.org/" + field)
+    page.locator('input[name="client_id"]').fill("example")
+    page.locator('input[name="client_secret"]').fill("synthetic-secret")
+    button("Test connection").click()
+    button("Activate provider").wait_for()
+    page.unroute("**/api/access/provider**", simulated)
+    button("Provisioning").click()
+    button("Generate token").click()
+    secret_field = page.get_by_label("SCIM token", exact=True)
+    bearer = secret_field.input_value()
+    assert len(bearer) > 40
+    check = page.request.get("/scim/v2/Users", headers={"Authorization": "Bearer " + bearer})
+    assert check.ok and check.json()["totalResults"] == 0
+    page.set_viewport_size({"width": 390, "height": 844})
+    layout()
+    button("Mappings").click()
+    assert bearer not in page.content()
+    button("Preview changes").click()
+    button("Apply changes").wait_for()
+    layout()
+    button("Access").click()
+    page.get_by_label("Skill slug", exact=True).fill("sample")
+    button("Check access").click()
+    page.get_by_text("No matching access records", exact=True).wait_for()
+    button("Activity").click()
+    page.get_by_text("scim.generate", exact=True).wait_for()
+    layout()
+    page.set_viewport_size({"width": 1360, "height": 880})
+    page.locator('nav a[href="#gateway"]').click()
 
     def connect(key):
         page.get_by_label("Base URL").fill("http://model:8080/v1")

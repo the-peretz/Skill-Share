@@ -21,6 +21,10 @@ Open [Skill-Share on localhost](http://127.0.0.1:3000). Paste the one-time token
 
 The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or `API_PORT` before starting if either is occupied. The web server proxies the API on the same origin. The catalog starts empty. The screenshot shows synthetic data from a disposable installation.
 
+## Connect your identity provider
+
+Open **Manage → Identity & Access** as a local administrator. Use OIDC for sign-in and SCIM for accounts and group membership. Preview group mappings before applying them and review access by user or skill. See the [JumpCloud setup and provider guide](docs/federation.md) for deployment requirements and recovery.
+
 ## Connect your LLM gateway
 
 Open **Manage → LLM gateway** as an administrator. Enter the OpenAI-compatible base URL including the version prefix, model ID and optional API key. Select **Test connection**, then **Save gateway**. Each action sends a short synthetic prompt. The new gateway applies to evaluations, Playground and AI assistance without a rebuild.

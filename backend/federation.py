@@ -3,7 +3,7 @@ import asyncio
 import base64
 import os
 import secrets
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote_plus, urlencode, urlsplit
 from uuid import UUID
 
 import httpx
@@ -13,10 +13,11 @@ from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 
 from database import engine
+import access
 from secret_files import secret
 from distribution import public_origin
 from identity import (Input, Secret, admin, audit, authenticated, digest, limit,
-                      lock_portal_session, new_session, query)
+                      new_session, query)
 
 
 router = APIRouter(prefix="/api")
@@ -58,15 +59,20 @@ def configure():
             settings[key] = value
 
 
-def issuer():
-    if "OIDC_ISSUER" not in settings:
+async def active(conn):
+    import provider
+    config = await provider.current(conn)
+    if not config:
         raise HTTPException(404, "OIDC disabled")
-    return settings["OIDC_ISSUER"]
+    return config
 
 
 @router.get("/oidc")
 async def status():
-    return {"issuer": settings.get("OIDC_ISSUER")}
+    import provider
+    async with engine.connect() as conn:
+        config = await provider.current(conn)
+        return {"issuer": config.issuer if config else None}
 
 
 class Link(Input):
@@ -77,17 +83,16 @@ class Link(Input):
 @router.get("/users/{uid}/oidc")
 async def linked(uid: UUID, actor=Depends(admin)):
     async with engine.connect() as conn:
+        iss = (await active(conn)).issuer
         subject = (await query(conn, """
             SELECT subject FROM oidc_links WHERE user_id=:uid AND issuer=:iss
-        """, uid=uid, iss=issuer())).scalar()
-    return {"issuer": issuer(), "subject": subject}
+        """, uid=uid, iss=iss)).scalar()
+    return {"issuer": iss, "subject": subject}
 
 
 @router.put("/users/{uid}/oidc")
 async def link(uid: UUID, body: Link, actor=Depends(admin), session=Depends(authenticated)):
-    if body.issuer != issuer():
-        raise HTTPException(409, "Issuer changed")
-    return await change_link(uid, body.subject, actor, session)
+    return await change_link(uid, body.subject, actor, session, body.issuer)
 
 
 @router.delete("/users/{uid}/oidc")
@@ -95,52 +100,72 @@ async def unlink(uid: UUID, actor=Depends(admin), session=Depends(authenticated)
     return await change_link(uid, None, actor, session)
 
 
-async def revoke(conn, uid):
-    await query(conn, "DELETE FROM sessions WHERE user_id=:uid", uid=uid)
-    await query(conn, "DELETE FROM devices WHERE user_id=:uid", uid=uid)
-
-
-async def change_link(uid, subject, actor, session):
-    iss = issuer()
+async def change_link(uid, subject, actor, session, expected=None):
     try:
         async with engine.begin() as conn:
-            await query(conn, "SELECT id FROM installation FOR UPDATE")
-            await lock_portal_session(conn, actor["id"], session[2])
+            await access.lock_admin(conn, session)
+            iss = (await active(conn)).issuer
+            if expected is not None and expected != iss:
+                raise HTTPException(409, "Issuer changed")
+            if subject and (await query(conn, "SELECT 1 FROM retired_subjects WHERE issuer=:i AND subject=:s",
+                                        i=iss, s=subject)).first():
+                raise HTTPException(409, "Retired subject")
             if not (await query(conn, "SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=uid)).first():
                 raise HTTPException(404, "Unknown account")
             if subject:
                 await query(conn, "INSERT INTO oidc_links VALUES (:iss,:sub,:uid)",
                             uid=uid, iss=iss, sub=subject)
             else:
-                await query(conn, "DELETE FROM oidc_links WHERE user_id=:uid AND issuer=:iss",
-                            uid=uid, iss=iss)
-            await revoke(conn, uid)
+                await query(conn, """WITH removed AS (
+                    DELETE FROM oidc_links WHERE user_id=:uid AND issuer=:iss RETURNING issuer,subject)
+                    INSERT INTO retired_subjects SELECT * FROM removed ON CONFLICT DO NOTHING""",
+                    uid=uid, iss=iss)
+            await query(conn, "UPDATE installation SET access_revision=access_revision+1")
+            await access.revoke(conn, uid)
             await audit(conn, actor["id"], "oidc.link" if subject else "oidc.unlink", str(uid))
             return {"ok": True}
     except IntegrityError:
         raise HTTPException(409, "Account or subject already linked") from None
 
 
-def redirect_uri():
-    return settings["PUBLIC_ORIGIN"] + "/oidc/callback"
+def flow_secrets():
+    return [secrets.token_urlsafe(32) for _ in range(4)]
+
+
+def authorization(config, state, proof, nonce, verifier):
+    import provider
+    params = dict(client_id=config.client_id, scope=config.scopes, state=state, nonce=nonce,
+                  redirect_uri=provider.callback(), response_type="code", response_mode=config.response_mode,
+                  code_challenge_method="S256",
+                  code_challenge=base64.urlsafe_b64encode(digest(verifier)).decode().rstrip("="))
+    return {"url": config.authorization_url + "?" + urlencode(params), "proof": proof}
 
 
 @router.post("/oidc/start")
 async def start(response: Response):
-    iss = issuer()
     await limit("oidc", 60)
-    state, proof, nonce, verifier = [secrets.token_urlsafe(32) for _ in range(4)]
+    import provider
+    state, proof, nonce, verifier = flow_secrets()
+    async with engine.connect() as conn:
+        checked = await active(conn)
+    if not transport:
+        try:
+            async with asyncio.timeout(5):
+                await provider.destination(httpx.URL(checked.authorization_url))
+        except provider_errors:
+            raise HTTPException(503, "Provider authorization endpoint unavailable") from None
     async with engine.begin() as conn:
+        await query(conn, "SELECT id FROM installation FOR SHARE")
+        config = await active(conn)
+        if config != checked:
+            raise HTTPException(409, "Provider changed. Try again.")
         await query(conn, "DELETE FROM oidc_flows WHERE expires<=now()")
         await query(conn, """
-            INSERT INTO oidc_flows VALUES (:s,:p,:iss,:n,:v,now()+interval '5 minutes')
-        """, s=digest(state), p=digest(proof), iss=iss, n=nonce, v=verifier)
-    params = dict(client_id=settings["OIDC_CLIENT_ID"], scope="openid", state=state, nonce=nonce,
-                  redirect_uri=redirect_uri(), response_type="code", response_mode="fragment",
-                  code_challenge_method="S256",
-                  code_challenge=base64.urlsafe_b64encode(digest(verifier)).decode().rstrip("="))
+            INSERT INTO oidc_flows(state_hash,proof_hash,issuer,nonce,verifier,expires,revision)
+            SELECT :s,:p,:iss,:n,:v,now()+interval '5 minutes',access_revision FROM installation
+        """, s=digest(state), p=digest(proof), iss=config.issuer, n=nonce, v=verifier)
     response.headers["Cache-Control"] = "no-store"
-    return {"url": settings["OIDC_AUTHORIZATION_URL"] + "?" + urlencode(params), "proof": proof}
+    return authorization(config, state, proof, nonce, verifier)
 
 
 class Callback(Input):
@@ -149,52 +174,79 @@ class Callback(Input):
     code: str = Field(min_length=1, max_length=8192)
 
 
-async def verify(flow, code):
-    client_id = settings["OIDC_CLIENT_ID"]
-    async with asyncio.timeout(12), httpx.AsyncClient(transport=transport, trust_env=False) as client:
-        response = await client.post(settings["OIDC_TOKEN_URL"], data={
-            "grant_type": "authorization_code", "code": code, "code_verifier": flow.verifier,
-            "client_id": client_id, "client_secret": settings["OIDC_CLIENT_SECRET"],
-            "redirect_uri": redirect_uri(),
-        })
-        token = response.raise_for_status().json()["id_token"]
+provider_errors = (jwt.PyJWTError, httpx.HTTPError, httpx.InvalidURL, TimeoutError, OSError, ValueError,
+                   TypeError, KeyError, AttributeError, OverflowError, RecursionError)
+
+
+def signing_key(k):
+    return (k.get("kid") and k.get("kty") == "RSA" and k.get("use", "sig") == "sig"
+            and k.get("alg", "RS256") == "RS256" and "verify" in k.get("key_ops", ["verify"]))
+
+
+async def verify(config, flow, code):
+    import provider
+    data = dict(grant_type="authorization_code", code=code, code_verifier=flow.verifier,
+                redirect_uri=provider.callback())
+    auth = None
+    if config.auth_method == "client_secret_basic":
+        auth = httpx.BasicAuth(quote_plus(config.client_id), quote_plus(config.client_secret))
+    else:
+        data.update(client_id=config.client_id, client_secret=config.client_secret)
+    async with asyncio.timeout(12):
+        token = (await provider.request(config.token_url, data=data, auth=auth))["id_token"]
         kid = jwt.get_unverified_header(token)["kid"]
         if not isinstance(kid, str) or not kid:
             raise ValueError()
-        keys = (await client.get(settings["OIDC_JWKS_URL"])).raise_for_status().json()["keys"]
-        key, = [jwt.PyJWK(k) for k in keys if k.get("kid") == kid and k.get("kty") == "RSA"
-                and k.get("use", "sig") == "sig" and k.get("alg", "RS256") == "RS256"]
-        claims = jwt.decode(token, key, algorithms=["RS256"], issuer=issuer(), audience=client_id,
-                            options={"require": ["exp", "iat", "sub", "nonce"], "strict_aud": True})
-        if claims["nonce"] != flow.nonce or claims.get("azp", client_id) != client_id:
+        keys = (await provider.request(config.jwks_url))["keys"]
+        key, = [jwt.PyJWK(k) for k in keys if k.get("kid") == kid and signing_key(k)]
+        if key.key.key_size < 2048:
             raise ValueError()
-        return Link(issuer=issuer(), subject=claims["sub"]).subject
+        claims = jwt.decode(token, key, algorithms=["RS256"], issuer=config.issuer, audience=config.client_id,
+                            options={"require": ["exp", "iat", "sub", "nonce"], "strict_aud": True})
+        if claims["nonce"] != flow.nonce or claims.get("azp", config.client_id) != config.client_id:
+            raise ValueError()
+        Link(issuer=config.issuer, subject=claims["sub"])
+        return claims
 
 
 @router.post("/oidc/finish")
 async def finish(body: Callback, response: Response):
-    iss = issuer()
     denied = HTTPException(403, "Sign-in failed. Check the account link or try again.")
     # Consume before exchange, even if the provider rejects the code.
     async with engine.begin() as conn:
+        revision = (await query(conn, "SELECT access_revision FROM installation FOR SHARE")).scalar_one()
+        config = await active(conn)
         flow = (await query(conn, """
             DELETE FROM oidc_flows WHERE state_hash=:s AND proof_hash=:p AND issuer=:iss
-            AND expires>now() RETURNING nonce,verifier
-        """, s=digest(body.state), p=digest(body.proof), iss=iss)).first()
-    if not flow:
+            AND expires>now() RETURNING nonce,verifier,revision,sequence
+        """, s=digest(body.state), p=digest(body.proof), iss=config.issuer)).first()
+    if not flow or revision != flow.revision:
         raise denied
     try:
-        subject = await verify(flow, body.code)
-    except (jwt.PyJWTError, httpx.HTTPError, TimeoutError, ValueError, TypeError,
-            KeyError, AttributeError, OverflowError):
+        claims = await verify(config, flow, body.code)
+    except provider_errors:
         raise denied from None
     async with engine.begin() as conn:
-        uid = (await query(conn, """
-            SELECT u.id FROM users u JOIN oidc_links l ON l.user_id=u.id
-            WHERE u.active AND l.issuer=:iss AND l.subject=:sub FOR UPDATE OF u, l
-        """, iss=iss, sub=subject)).scalar()
-        if not uid:
+        revision = (await query(conn, "SELECT access_revision FROM installation FOR UPDATE")).scalar_one()
+        if revision != flow.revision:
             raise denied
-        await audit(conn, uid, "login", "oidc")
-        response.headers["Cache-Control"] = "no-store"
-        return await new_session(conn, uid)
+        # A slower response must not undo a later grant removal. The database
+        # sequence disambiguates flows with identical second-resolution iat.
+        issued = claims["iat"]
+        if type(issued) is not int or not 0 < issued < 2**63:
+            raise denied
+        accepted = (await query(conn, """
+            INSERT INTO oidc_watermarks AS previous VALUES (:issuer,:subject,:issued,:seq)
+            ON CONFLICT (issuer,subject) DO UPDATE
+            SET issued=excluded.issued,sequence=excluded.sequence
+            WHERE (previous.issued,previous.sequence) < (excluded.issued,excluded.sequence)
+            RETURNING sequence
+        """, issuer=claims["iss"], subject=claims["sub"], issued=issued, seq=flow.sequence)).first()
+        if not accepted:
+            raise denied
+        uid = await access.identify(conn, claims)
+        if uid:
+            await audit(conn, uid, "login", "oidc")
+            response.headers["Cache-Control"] = "no-store"
+            return await new_session(conn, uid)
+    raise denied

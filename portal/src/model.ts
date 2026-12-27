@@ -6,6 +6,9 @@ export interface User extends Group {
   email: string;
   is_admin: boolean;
   active: boolean;
+  managed_by?: "local" | "combined" | "scim" | "oidc";
+  suspended?: boolean;
+  granted?: boolean;
   team_ids: string[];
   managed_team_ids: string[];
   managed_department_id: string | null;
@@ -130,6 +133,7 @@ export function api(token = "", expire: () => void = () => {}) {
       }
       return (await response.blob()) as T;
     }
+    if (response.status === 204) return undefined as T;
     return await response.json();
   };
 }

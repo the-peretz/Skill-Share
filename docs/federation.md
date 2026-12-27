@@ -1,14 +1,56 @@
-# Optional identity services
+# Identity & Access
 
-Finish [local setup](identity.md) first. Both services default to disabled and can run independently. Set the variables on the Compose host and recreate the API with `docker compose up -d --build`. Keep secrets outside Git and restrict access to Docker and the host environment. Configure HTTPS before exposing either service beyond loopback. Startup fails for missing required settings. No provider discovery or startup request is made.
+Finish [local setup](identity.md) first. Keep a separate local administrator with a working password and no directory link for recovery. Open **Manage → Identity & Access**. Existing installations start with manual grants. Back up the database and [encryption key](operations.md) before migrating.
 
-## OpenID Connect
+| Mode | Sign-in | Membership source |
+| --- | --- | --- |
+| Manual | Local password or explicit OIDC link | Local administration |
+| Combined | OIDC for SCIM accounts | SCIM Groups |
+| SCIM | Local password for provisioned accounts | SCIM Groups |
+| OIDC | OIDC for enrolled users | Verified ID token groups |
 
-Register a confidential client for the authorization code flow, S256 PKCE, fragment response mode, `client_secret_post` and the `openid` scope. Register exactly `https://portal.example.org/oidc/callback` using your actual public origin. The provider must issue RS256 ID tokens with a key ID, a single string audience equal to the client ID and an ASCII subject without spaces. Supply the exact issuer and trusted HTTPS endpoints without credentials, query strings or fragments.
+Local accounts outside the policy retain their access. Enabling combined mode enrolls **all** SCIM accounts. Review the impact preview first. Keep a recovery session open in a different browser while testing. A working SSO application alone does not imply group synchronization.
+
+## Connect JumpCloud
+
+1. Set `PUBLIC_ORIGIN` to the external HTTPS origin, for example `https://skills.example.org`, and recreate the API. Forward `/api`, `/oidc/callback` and `/scim/v2` at that origin. Keep Authorization headers and query parameters intact. Exclude codes, credentials, query strings and request bodies from proxy logs. Use one API process. The bundled portal already routes these paths.
+2. In **Provisioning**, generate a bearer token. Copy it directly into the [JumpCloud Custom SCIM connector](https://jumpcloud.com/support/provision-and-manage-users-and-groups-in-apps-using-custom-scim-identity-management-integration) with the displayed base URL, such as `https://skills.example.org/scim/v2`. The token is shown once. Rotation invalidates the previous token. Keep it separate from the OIDC secret.
+3. Map `userName` to the user's email address, send `displayName` or a structured `name`, and map a stable, unique account identifier to `externalId`. Enable user group and membership management. Assign a test user and group. Check the authenticated Users request and group change timestamps separately. A successful Users check alone does not verify provisioning.
+4. Register a confidential OIDC application with the exact callback shown in **Provider**, such as `https://skills.example.org/oidc/callback`. Copy the issuer, authorization endpoint, token endpoint and JWKS URI from that tenant's discovery metadata. Use code flow, S256 PKCE, the `openid` scope and the response mode and client authentication method supported by the tenant. Use query mode only where query logging is disabled.
+5. For automatic binding, expose the same **immutable** directory identifier in a signed ID token claim using [JumpCloud attribute mapping](https://jumpcloud.com/support/oidc-attributes-claims). Enter its claim name in the provider test. Verify with a provisioned test account. Do not use email, a display name or a mutable username. Never assume `sub` equals `externalId`. If the identifier cannot be verified, leave automatic binding off. Use **Administration → account → Single sign-on** to link the independently verified issuer and subject.
+6. Run the provider test in the separate window. Review claim availability and any conflicts. This test does not create accounts or grant access. Activate the tested configuration. To change the client ID or endpoints, supply a new secret. A failed test leaves working settings intact.
+7. In **Mappings**, select combined mode, select each directory group and assign a team, department or scoped management role. For automatic binding enter the exact tested claim name and confirm its stability. Preview affected users, then apply. Sign in as the test member. In **Access**, check a skill by slug or select a user. In **Activity**, check requests and permission changes.
+8. Remove the test member from the directory group. After the SCIM write succeeds, confirm the old portal and device sessions stop working and sign-in cannot restore the old permissions. Repeat with deactivation. Directory delivery can be delayed. Suspend the user locally for immediate action while investigating delayed events.
+
+## Other providers
+
+Use issuer metadata from the actual tenant. The same client supports the following configurations when the provider meets the requirements. These are configuration examples. Live interoperability has not been tested.
+
+| Provider | Configuration guidance |
+| --- | --- |
+| Okta | Use the issuer and endpoints from one authorization server. Include group values in the ID token for OIDC-only mapping. |
+| Microsoft Entra ID | Use a tenant-specific issuer. Map exact group IDs in OIDC-only mode. Choose combined mode if group overage prevents a complete signed list. |
+| Keycloak | Use a realm issuer and configure an ID token group mapper. Match group names or paths exactly. A SCIM source is needed separately for combined mode. |
+| Generic | Supply the exact HTTPS endpoints advertised by the issuer. Test with a non-privileged account. |
+
+The portal checks public HTTPS destinations, discovery metadata, signing keys and a complete test sign-in. Providers must issue RS256 ID tokens with a key ID, RSA keys of at least 2048 bits, a single string audience equal to the client ID, and a printable ASCII subject without spaces. The client supports `client_secret_post` and `client_secret_basic`, query or fragment callbacks, and single-use state and proof. It does not follow redirects on server requests. Sign-out ends the Skill-Share session only.
+
+## Policy behavior
+
+- SCIM groups are keyed by stable resource ID. Renames preserve mappings. Deleting and recreating a group requires a new mapping. Multiple teams are supported. Conflicting departments or no matching group deny access even to global skills. A skill scoped to both a team and department requires both. Management includes membership. Independent approval rules still apply.
+- SCIM users cannot be administrators. Only OIDC-only mode permits an explicitly confirmed administrator mapping. Managed administrators cannot configure identity trust, change accounts or edit mappings. Local recovery administrators can suspend managed users. Directory activation cannot override that suspension.
+- Combined mode ignores ID token groups. It requires an active provisioned account, an allowed mapping and a valid link. First-login creation is disabled. Standalone SCIM requires a local administrator to set a fresh password. Manual mode allows local grants. Returning to local management clears managed grants and requires a fresh password. Unlinked subjects and deleted directory identifiers are reserved. Prefer deactivation for reversible changes.
+- OIDC-only mode can enroll existing linked non-admin accounts or optionally create users with a unique verified email and an allowed group. Request email claims when using creation. Use a dotted path for nested group arrays. Invalid, incomplete or conflicting claims on a verified login revoke prior access. Existing emails are never linked automatically.
+- Managed sessions expire within one hour. Device sessions inherit the approving session deadline. SCIM changes affecting access invalidate sessions and pending approvals when processed. OIDC-only group updates require a fresh sign-in. Combined mode has no guaranteed time limit for an undelivered directory event. Check the provisioning timestamps before relying on a directory change.
+- The access report separates membership, ownership, review authority and installations. Activity filters cover actor, skill, action and time. Download events indicate requests. They cannot establish local execution or remove copies already downloaded. Historical records lack some fields.
+
+## Operator configuration
+
+Environment configuration takes precedence. Each configured connector appears read-only. Leave the other connector independent. To provision an environment-managed OIDC client, set the following variables and supply `OIDC_CLIENT_SECRET_FILE` or `OIDC_CLIENT_SECRET` separately. Environment mode uses fragment responses and client_secret_post.
 
 ```sh
+PUBLIC_ORIGIN=https://skills.example.org
 OIDC_ENABLED=true
-PUBLIC_ORIGIN=https://portal.example.org
 OIDC_ISSUER=https://id.example.org
 OIDC_CLIENT_ID=portal
 OIDC_AUTHORIZATION_URL=https://id.example.org/authorize
@@ -16,30 +58,12 @@ OIDC_TOKEN_URL=https://id.example.org/token
 OIDC_JWKS_URL=https://id.example.org/keys
 ```
 
-Inject `OIDC_CLIENT_SECRET` separately. The browser visits the authorization endpoint. The API sends the authorization code, verifier, client credentials and redirect URI to the configured token endpoint and retrieves public keys from the configured JWKS URL. It follows no redirects.
+For operator-managed SCIM set `SCIM_ENABLED=true` and supply `SCIM_TOKEN_FILE` or `SCIM_TOKEN` with a random value such as one generated by `secrets.token_urlsafe(48)`. Follow [deployment instructions](../deployment/README.md) for secret mounts. Recreate the API after changes. Removing an environment override can expose a previously stored portal configuration. Check the effective settings and disable unwanted connections in the portal. Back up the encryption key separately from the database.
 
-1. Keep a local administrator available for recovery. Open **Administration**, edit an existing account, and find **Single sign-on** below the account form.
-2. Verify the issuer and exact client-specific subject through a trusted administrator channel. Confirm and select **Link identity**. Email and provider roles never grant access. Each issuer permits one subject per account and one account per subject.
-3. Use **Sign in with single sign-on** in the same tab. The browser keeps a temporary proof in session storage and clears the callback fragment before exchanging the code. State expires in five minutes and can be consumed once. The portal keeps the resulting local bearer in memory. Sign-out ends the local session only.
-4. To change the mapping, unlink first. Both actions revoke sessions and approved device codes. Switching issuers leaves previous mappings dormant. Unlink them before switching if they should never become usable again.
+## SCIM 2.0 subset
 
-Disabling OIDC prevents new OIDC logins. Existing local sessions and passwords remain valid. Disable the account to revoke access immediately.
+Use bearer authentication and `application/scim+json`. The base path is `/scim/v2`. Discovery includes ServiceProviderConfig, ResourceTypes and Schemas. The provisioner sees only its own non-admin accounts. Users and Groups support POST, GET, PUT, PATCH and DELETE. Lists use one-based startIndex and count up to 100. Equality filters accept externalId and the resource's userName or displayName.
 
-## SCIM v2 Users
+User records accept userName, displayName, name, emails, externalId and active. Omitting active on update retains its value. A group has a unique displayName, optional externalId and direct members identified by SCIM user IDs. Membership supports add, replace, remove-all and filtered removal. Unsupported operations or unknown members reject the entire PATCH. Bulk, nested groups, arbitrary schema extensions and password provisioning are unsupported.
 
-Set `SCIM_ENABLED=true` and inject an independent `SCIM_TOKEN`. Generate a fresh random value with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Rotate it by replacing the value and recreating the API. Configure the provisioner with base URL `https://portal.example.org/scim/v2`, header `Authorization: Bearer <SCIM_TOKEN>` and media type `application/scim+json`.
-
-The supported subset covers Users only. Provisioners can access only non-administrator accounts they created. A local administrator controls role and membership changes. Provisioned accounts start with an undisclosed random password. Link the account explicitly for OIDC or reset its password locally.
-
-| Request | Behavior |
-| --- | --- |
-| POST /Users | Send email as `userName` and a `displayName`. Optional fields are `externalId`, `active` (default true) and the core User `schemas` array. |
-| GET /Users | List using one-based `startIndex` and `count` up to 100. Supports equality filters on userName and externalId. |
-| GET /Users/{id} | Read a provisioned user. |
-| PUT /Users/{id} | Replace the supported profile fields. Omitted active defaults to true. |
-| PATCH /Users/{id} | Send `{"Operations":[{"op":"replace","path":"active","value":false}]}` to deactivate. Supports add and replace for the four writable fields. |
-| DELETE /Users/{id} | Deactivate, remove OIDC mappings and remove the SCIM resource. Preserve the local account and reserved email for audit and ownership history. |
-
-Updates revoke all sessions and approved device codes. Use deactivation for reversible suspension. Deactivate or unlink users before reassigning identity records. Group synchronization, arbitrary profile extensions and password provisioning are unsupported.
-
-Run `python3 -B tests/federation_smoke.py` to test with disposable Compose services, synthetic signing keys and an in-process mock provider.
+Run `python3.12 -B tests/federation_smoke.py` for synthetic SCIM and OIDC flows and `python3.12 -B tests/browser_smoke.py` for the portal journey. Neither requires tenant credentials.

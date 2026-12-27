@@ -4,6 +4,48 @@ import { Resource, useAction } from "./ui";
 
 type Status = { issuer: string | null };
 const proofKey = "oidc-proof";
+const testKey = "oidc-test";
+type Start = { url: string; proof: string };
+
+export async function testSignIn(
+  w: Workspace,
+  body: unknown,
+  signal: AbortSignal,
+) {
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) throw Error("Allow pop-ups to test sign-in.");
+  tab.opener = null;
+  tab.document.body.textContent = "Checking the provider…";
+  const name = crypto.getRandomValues(new Uint32Array(6)).join("-");
+  const channel = new BroadcastChannel(name);
+  try {
+    const start = await w.request<Start>("/access/provider/test", body);
+    const state = new URL(start.url).searchParams.get("state");
+    if (!state || signal.aborted || tab.closed) throw Error("Test cancelled.");
+    tab.sessionStorage.setItem(testKey, name);
+    const code = await new Promise<string>((resolve, reject) => {
+      signal.addEventListener(
+        "abort",
+        () => reject(Error("Test cancelled or expired.")),
+        { once: true },
+      );
+      channel.onmessage = ({ data }) => {
+        if (
+          data?.state !== state ||
+          typeof data.code !== "string" ||
+          !data.code
+        )
+          reject(Error("Test sign-in did not complete."));
+        else resolve(data.code);
+      };
+      tab.location.replace(start.url);
+    });
+    return { state, code, proof: start.proof };
+  } finally {
+    channel.close();
+    tab.close();
+  }
+}
 
 export function SingleSignOn({ enter }: { enter: (s: Session) => void }) {
   const { busy, feedback, run } = useAction();
@@ -13,9 +55,23 @@ export function SingleSignOn({ enter }: { enter: (s: Session) => void }) {
       .then((s) => setIssuer(s.issuer))
       .catch(() => {});
     if (location.pathname !== "/oidc/callback") return;
-    const params = new URLSearchParams(location.hash.slice(1));
+    const params = new URLSearchParams(
+      location.hash.slice(1) || location.search,
+    );
     history.replaceState(null, "", "/");
     void run(async () => {
+      const name = sessionStorage.getItem(testKey);
+      sessionStorage.removeItem(testKey);
+      if (name) {
+        const channel = new BroadcastChannel(name);
+        channel.postMessage({
+          state: params.get("state"),
+          code: params.has("error") ? null : params.get("code"),
+        });
+        channel.close();
+        window.close();
+        return;
+      }
       const proof = sessionStorage.getItem(proofKey);
       sessionStorage.removeItem(proofKey);
       const code = params.get("code"),
@@ -104,6 +160,8 @@ export function IdentityLink({ w, user }: { w: Workspace; user: User }) {
             <label className="row">
               <input required type="checkbox" />I verified this identity. This
               change signs the account out everywhere.
+              {link.subject &&
+                " Unlinking permanently retires this subject. It cannot be linked again."}
             </label>
             {feedback}
             <button disabled={busy}>
