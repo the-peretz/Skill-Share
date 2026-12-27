@@ -13,6 +13,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import engine
 import identity
+import checks
+import marketplace
+import worker
 
 
 config = Config()
@@ -27,14 +30,21 @@ def migrate(connection):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    checks.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
         await connection.run_sync(migrate)
-    yield
-    await engine.dispose()
+    task = asyncio.create_task(worker.run())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(identity.router)
+app.include_router(marketplace.router)
 
 
 @app.exception_handler(RequestValidationError)

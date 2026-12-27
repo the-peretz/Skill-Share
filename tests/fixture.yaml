@@ -1,0 +1,10 @@
+services:
+  model:
+    image: python:3.12-slim
+    command: ["python", "/fixture.py"]
+    volumes:
+      - ./tests/model_fixture.py:/fixture.py:ro
+  api:
+    environment:
+      MODEL_BASE_URL: http://model:8080/v1
+      MODEL_NAME: fixture

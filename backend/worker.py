@@ -1,0 +1,91 @@
+"""A leased PostgreSQL queue. No connection is held during network calls."""
+import asyncio
+import json
+import logging
+
+import checks
+from database import engine
+from identity import audit, query
+from marketplace import activate, lock_skill
+import storage
+
+
+async def claim():
+    async with engine.begin() as conn:
+        return (await query(conn, """
+            WITH next AS (
+                SELECT version_id FROM skill_jobs WHERE due <= now()
+                ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE skill_jobs j SET attempts=attempts+1, lease=gen_random_uuid(), due=now()+interval '5 minutes'
+            FROM next, skill_versions v
+            WHERE j.version_id=next.version_id AND v.id=j.version_id
+            RETURNING v.id, v.slug, v.cases, v.manifest, v.status, j.attempts, j.lease
+        """)).first()
+
+
+async def check(job):
+    if job.attempts > 3:
+        return "error", "pending", 0, "Check timed out"
+    try:
+        files = await asyncio.to_thread(storage.verified, job.id, job.manifest)
+        async with asyncio.timeout(30):
+            if not await checks.scan(files, job.manifest):
+                return "failed", "pending", 0, "Static scan flagged package content"
+    except Exception:
+        return "error", "pending", 0, "Storage or scanner verification failed"
+    if not checks.enabled:
+        return "passed", "unavailable", 0, "Configure MODEL_BASE_URL and MODEL_NAME"
+    passed = 0
+    try:
+        for case in job.cases:
+            output = await checks.generate(files["SKILL.md"], case["input"])
+            if case["contains"] and all(term in output for term in case["contains"]):
+                passed += 1
+    except Exception:
+        return "passed", "error", passed, "Model request or response failed"
+    if not passed or passed != len(job.cases):
+        return "passed", "failed", passed, "One or more evaluation cases failed"
+    return "passed", "passed", passed, ""
+
+
+async def process(job):
+    if job.status == "rejected":
+        result = None
+    else:
+        async with asyncio.timeout(280):
+            result = await check(job)
+    async with engine.begin() as conn:
+        await lock_skill(conn, job.slug)
+        # Expired leases can be reclaimed. Only the current claimant can commit.
+        row = (await query(conn, """
+            DELETE FROM skill_jobs WHERE version_id=:vid AND lease=:lease RETURNING version_id
+        """, vid=job.id, lease=job.lease)).first()
+        if not row or not result:
+            return
+        scan, evaluation, passed, reason = result
+        await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {reason}")
+        if "error" in result and job.attempts < 3:
+            await query(conn, """
+                INSERT INTO skill_jobs (version_id, attempts, due)
+                VALUES (:vid, :attempt, now()+interval '2 seconds')
+            """, vid=job.id, attempt=job.attempts)
+            return
+        await query(conn, """
+            UPDATE skill_versions SET scan=:scan, coverage=CAST(:coverage AS jsonb),
+                evaluation=:evaluation, passed=:passed, reason=:reason WHERE id=:vid
+        """, scan=scan, coverage=json.dumps(job.manifest) if scan == "passed" else None,
+                    evaluation=evaluation, passed=passed, reason=reason, vid=job.id)
+        await activate(conn, job.slug, job.id)
+
+
+async def run():
+    while True:
+        try:
+            job = await claim()
+            if job:
+                await process(job)
+                continue
+        except Exception:
+            logging.warning("Validation worker interrupted. Pending jobs will resume.")
+        await asyncio.sleep(1)

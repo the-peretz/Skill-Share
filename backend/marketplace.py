@@ -1,0 +1,294 @@
+"""Shared catalog, release authorization, and portal operations."""
+import asyncio
+from io import BytesIO
+import json
+import re
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import Field, StringConstraints, model_validator
+from sqlalchemy.exc import IntegrityError
+
+import checks
+from database import engine
+import identity
+from identity import audit, query
+import storage
+
+router = APIRouter(prefix="/api")
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096,
+                                        pattern=r"^[^\x00]+$")]
+
+
+class Case(identity.Input):
+    input: Text
+    contains: list[identity.Name] = Field(min_length=1, max_length=16)
+
+
+class Submission(identity.Input):
+    slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)
+    version: str = Field(pattern=r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$")
+    name: identity.Name
+    description: Text
+    team_id: UUID | None = None
+    department_id: UUID | None = None
+    files: dict[str, str] = Field(min_length=1, max_length=64)
+    cases: list[Case] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_package(self):
+        if not self.files.get("SKILL.md", "").strip():
+            raise ValueError("Provide SKILL.md")
+        total = 0
+        seen = {}
+        for path, content in self.files.items():
+            parts = path.split("/")
+            if len(path) > 200 or len(parts) > 8:
+                raise ValueError("Path too long")
+            for i, part in enumerate(parts, 1):
+                if (not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,79}", part)
+                        or part.endswith(".") or re.match(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", part)):
+                    raise ValueError("Unsafe filename")
+                prefix = "/".join(parts[:i])
+                entry = (prefix, i == len(parts))
+                if seen.setdefault(prefix.lower(), entry) != entry:
+                    raise ValueError("Path collision")
+            size = len(content.encode())
+            total += size
+            if "\0" in content or size > 256 * 1024 or total > 1024 * 1024:
+                raise ValueError("Invalid file or package size")
+        return self
+
+
+class Review(identity.Input):
+    decision: Literal["approved", "rejected"]
+
+
+class Prompt(identity.Input):
+    instruction: Text
+    input: Text
+
+
+def in_scope(user, team, department):
+    return user["is_admin"] or (
+        (not team or str(team) in user["team_ids"])
+        and (not department or str(department) == user["department_id"])
+    )
+
+
+def version_info(row):
+    result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason")}
+    return dict(result, id=str(row["id"]), created_at=row["created_at"].isoformat())
+
+
+async def catalog(user, released_only=False, slug=None):
+    """List authorized metadata, with history when selecting a single slug."""
+    async with engine.connect() as conn:
+        rows = await query(conn, """
+            SELECT s.slug, s.owner_id::text, s.team_id::text, s.department_id::text,
+                   v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason,
+                   v.decision, v.status, v.created_at
+            FROM skills s JOIN skill_versions v ON v.slug=s.slug
+            WHERE (:admin OR (
+                (s.team_id IS NULL OR EXISTS (SELECT 1 FROM user_teams t
+                  WHERE t.user_id=:uid AND t.team_id=s.team_id))
+                AND (s.department_id IS NULL OR s.department_id=:department)
+            )) AND (v.status='released' OR (:drafts AND (:admin OR s.owner_id=:uid)))
+        """ + (" AND s.slug=:slug" if slug is not None else "") + " ORDER BY v.sequence DESC",
+                           admin=user["is_admin"], uid=user["id"], department=user["department_id"],
+                           drafts=not released_only, slug=slug)
+    skills = {}
+    for row in rows.mappings():
+        key = row["slug"]
+        version = version_info(row)
+        if key not in skills:
+            skills[key] = {field: row[field] for field in (
+                "slug", "owner_id", "team_id", "department_id", "name", "description")}
+            skills[key].update(latest=version, released=None)
+        skill = skills[key]
+        if row["status"] == "released" and not skill["released"]:
+            skill["released"] = version
+        if slug is not None:
+            skill.setdefault("versions", []).append(version)
+    return list(skills.values())
+
+
+async def visible_version(user, slug, version_id=None, released_only=True):
+    rows = await catalog(user, released_only=released_only, slug=slug)
+    if rows:
+        if version_id is None:
+            return rows[0]["released"]
+        for item in rows[0]["versions"]:
+            if item["id"] == str(version_id):
+                return item
+    raise HTTPException(404, "Version unavailable")
+
+
+async def package(version_id):
+    async with engine.connect() as conn:
+        row = (await query(conn, "SELECT manifest, cases FROM skill_versions WHERE id=:id",
+                           id=version_id)).one()
+    try:
+        files = await asyncio.to_thread(storage.verified, version_id, row.manifest)
+    except Exception:
+        raise HTTPException(503, "Package unavailable") from None
+    return row.manifest, files, row.cases
+
+
+async def read_release(user, slug):
+    version = await visible_version(user, slug)
+    hashes, files, _ = await package(version["id"])
+    return {"slug": slug, "version": version["version"], "files": hashes}, files
+
+
+@router.get("/skills")
+async def listing(user=Depends(identity.current_user), auth=Depends(identity.authenticated)):
+    return await catalog(user, released_only=auth[0] != "portal")
+
+
+@router.get("/skills/{slug}")
+async def detail(slug: str, user=Depends(identity.current_user), auth=Depends(identity.authenticated)):
+    rows = await catalog(user, released_only=auth[0] != "portal", slug=slug)
+    if not rows:
+        raise HTTPException(404, "Skill unavailable")
+    return rows[0]
+
+
+@router.get("/skills/{slug}/versions/{vid}")
+async def inspection(slug: str, vid: UUID, user=Depends(identity.current_user),
+                     auth=Depends(identity.authenticated)):
+    version = await visible_version(user, slug, vid, auth[0] != "portal")
+    _, files, cases = await package(vid)
+    return dict(version, files=files, cases=cases)
+
+
+@router.get("/skills/{slug}/manifest")
+async def manifest(slug: str, user=Depends(identity.current_user)):
+    return (await read_release(user, slug))[0]
+
+
+@router.get("/skills/{slug}/download")
+async def download(slug: str, user=Depends(identity.current_user)):
+    meta, files = await read_release(user, slug)
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        for path, content in files.items():
+            archive.writestr(path, content)
+    filename = f"{slug}-{meta['version']}.zip"
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+async def lock_skill(conn, slug):
+    return (await query(conn, "SELECT * FROM skills WHERE slug=:slug FOR UPDATE", slug=slug)).first()
+
+
+async def latest(conn, slug):
+    return (await query(conn, """
+        SELECT * FROM skill_versions WHERE slug=:slug ORDER BY sequence DESC LIMIT 1
+    """, slug=slug)).mappings().first()
+
+
+@router.post("/skills")
+async def submit(body: Submission, user=Depends(identity.current_user)):
+    if not in_scope(user, body.team_id, body.department_id):
+        raise HTTPException(403, "Membership required")
+    vid = uuid4()
+    try:
+        async with engine.begin() as conn:
+            await query(conn, """
+                INSERT INTO skills (slug, owner_id, team_id, department_id)
+                VALUES (:slug,:owner,:team,:dept) ON CONFLICT DO NOTHING
+            """, slug=body.slug, owner=user["id"], team=body.team_id, dept=body.department_id)
+            skill = await lock_skill(conn, body.slug)
+            if (not in_scope(user, skill.team_id, skill.department_id)
+                    or not (user["is_admin"] or str(skill.owner_id) == user["id"])):
+                raise HTTPException(403, "Owner or administrator required")
+            if (skill.team_id, skill.department_id) != (body.team_id, body.department_id):
+                raise HTTPException(409, "Scope is fixed for this skill")
+            result = await query(conn, """
+                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases)
+                VALUES (:id, :slug, :version, :name, :description, CAST(:manifest AS jsonb),
+                        CAST(:cases AS jsonb)) RETURNING *
+            """, id=vid, slug=body.slug, version=body.version, name=body.name,
+                                 description=body.description, manifest=json.dumps(storage.manifest(body.files)),
+                                 cases=json.dumps([case.model_dump() for case in body.cases]))
+            await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
+            await audit(conn, user["id"], "skill.submit", str(vid))
+            try:
+                await asyncio.to_thread(storage.store.put, vid, body.files)
+            except Exception:
+                raise HTTPException(503, "Package storage unavailable") from None
+            return version_info(result.mappings().one())
+    except IntegrityError:
+        raise HTTPException(409, "Duplicate version or unknown scope") from None
+
+
+async def activate(conn, slug, vid):
+    # Callers hold the skill lock across the latest-version test and publication.
+    row = (await query(conn, """
+        UPDATE skill_versions SET status='released'
+        WHERE slug=:slug AND id=:id AND status='pending' AND decision='approved'
+          AND scan='passed' AND coverage=manifest AND manifest ? 'SKILL.md'
+          AND evaluation='passed' AND passed>0 AND passed=jsonb_array_length(cases)
+          AND sequence=(SELECT max(sequence) FROM skill_versions WHERE slug=:slug)
+        RETURNING id
+    """, slug=slug, id=vid)).first()
+    if row:
+        await audit(conn, None, "skill.release", str(vid))
+
+
+async def pending(conn, slug, vid, user):
+    skill = await lock_skill(conn, slug)
+    if not skill or not in_scope(user, skill.team_id, skill.department_id):
+        raise HTTPException(404, "Skill unavailable")
+    if not user["is_admin"] and str(skill.owner_id) != user["id"]:
+        raise HTTPException(403, "Owner or administrator required")
+    row = await latest(conn, slug)
+    if row["id"] != vid or row["status"] != "pending":
+        raise HTTPException(409, "Version no longer current and pending")
+    return row
+
+
+@router.post("/skills/{slug}/versions/{vid}/review")
+async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.admin)):
+    async with engine.begin() as conn:
+        await pending(conn, slug, vid, user)
+        await query(conn, """
+            UPDATE skill_versions SET decision=:decision, status=:status WHERE id=:id
+        """, id=vid, decision=body.decision, status="rejected" if body.decision == "rejected" else "pending")
+        await audit(conn, user["id"], "skill." + body.decision, str(vid))
+        await activate(conn, slug, vid)
+        return version_info(await latest(conn, slug))
+
+
+@router.post("/skills/{slug}/versions/{vid}/retry")
+async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
+    async with engine.begin() as conn:
+        row = await pending(conn, slug, vid, user)
+        if not ({row["scan"], row["evaluation"]} & {"unavailable", "error", "failed"}):
+            raise HTTPException(409, "No failed checks")
+        await query(conn, """
+            UPDATE skill_versions SET scan='pending', coverage=NULL, evaluation='pending',
+                passed=0, reason='' WHERE id=:id
+        """, id=vid)
+        await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
+        await audit(conn, user["id"], "skill.retry", str(vid))
+        return version_info(await latest(conn, slug))
+
+
+@router.get("/capabilities")
+async def capabilities(user=Depends(identity.current_user)):
+    return {"evaluation": checks.enabled, "playground": checks.enabled}
+
+
+@router.post("/playground")
+async def playground(body: Prompt, user=Depends(identity.current_user)):
+    if not checks.enabled:
+        raise HTTPException(503, "Configure MODEL_BASE_URL and MODEL_NAME")
+    try:
+        return {"output": await checks.generate(body.instruction, body.input)}
+    except Exception:
+        raise HTTPException(503, "Model unavailable") from None
