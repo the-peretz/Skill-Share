@@ -18,9 +18,16 @@ HTTP = build_opener(ProxyHandler({}))
 
 
 def compose(*args, timeout=30):
+    # Never route test submissions to a developer's configured providers.
+    env = {k: v for k, v in os.environ.items()
+           if k in ("HOME", "PATH", "TMPDIR", "XDG_RUNTIME_DIR") or k.startswith("DOCKER_")}
+    if STACK == ROOT / "deployment/compose.yaml":
+        # deployment_smoke explicitly supplies fixture values for interpolation.
+        env.update({k: os.environ[k] for k in ("DATABASE_URL", "PUBLIC_ORIGIN")})
+    env.update(API_PORT="0", WEB_PORT="0", COMPOSE_PARALLEL_LIMIT="1")
     result = subprocess.run(
-        ["docker", "compose", "-f", str(STACK), "-p", PROJECT, *args],
-        cwd=ROOT, env={**os.environ, "API_PORT": "0", "WEB_PORT": "0"},
+        ["docker", "compose", "--env-file", os.devnull, "-f", str(STACK), "-p", PROJECT, *args],
+        cwd=ROOT, env=env,
         text=True, stdout=subprocess.PIPE, check=True, timeout=timeout,
     )
     return result.stdout.strip()
