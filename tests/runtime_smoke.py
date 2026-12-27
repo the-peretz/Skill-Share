@@ -26,8 +26,8 @@ def compose(*args, timeout=30):
     return result.stdout.strip()
 
 
-def sql(statement):
-    return compose("exec", "-T", "db", "psql", "-U", "postgres", "-d", "skillshare",
+def sql(statement, database="skillshare"):
+    return compose("exec", "-T", "db", "psql", "-U", "postgres", "-d", database,
                    "-At", "-v", "ON_ERROR_STOP=1", "-c", statement)
 
 
@@ -37,6 +37,8 @@ def probe(origin, endpoint, status, body):
     except HTTPError as error:
         response = error
     with response:
+        if response.status != status:
+            raise AssertionError(f"{endpoint} returned HTTP {response.status}, expected {status}")
         actual = response.status, json.load(response)
         if actual != (status, body):
             raise AssertionError(f"{endpoint} returned {actual}")
@@ -73,6 +75,10 @@ def main():
         sql("ALTER TABLE installation RENAME TO missing")
         probe(origin, "ready", 503, {"detail": "unavailable"})
         sql("ALTER TABLE missing RENAME TO installation")
+        sql("ALTER DATABASE skillshare ALLOW_CONNECTIONS false", "postgres")
+        probe(origin, "ready", 503, {"detail": "unavailable"})
+        sql("ALTER DATABASE skillshare ALLOW_CONNECTIONS true", "postgres")
+        check_ready()
         compose("stop", "db")
         probe(origin, "live", 200, {"status": "live"})
         probe(origin, "ready", 503, {"detail": "unavailable"})

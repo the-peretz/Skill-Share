@@ -29,4 +29,4 @@ On startup the API applies numbered Alembic migrations in a transaction. Revisio
 
 ## Integration test
 
-Run `python3 tests/runtime_smoke.py` with Python 3.10 or newer and Docker Compose. The test creates a unique project with fresh volumes and an ephemeral loopback port. It checks clean startup, ID persistence across container recreation, a missing table, database downtime and recovery. It removes its own stack, volumes and local API image on exit.
+Run `python3 tests/runtime_smoke.py` with Python 3.10 or newer and Docker Compose. The test creates a unique project with fresh volumes and an ephemeral loopback port. It checks clean startup, ID persistence across container recreation, a missing table, refused connections, database downtime and recovery. It removes its own stack, volumes and local API image on exit.

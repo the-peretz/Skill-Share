@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from asyncpg import PostgresError
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -55,6 +56,6 @@ async def ready():
             )
             if result.scalar_one() is None:
                 raise HTTPException(503, "unavailable")
-    except (OSError, TimeoutError, SQLAlchemyError) as error:
+    except (OSError, PostgresError, SQLAlchemyError) as error:
         raise HTTPException(503, "unavailable") from error
     return {"status": "ready"}
