@@ -1,0 +1,26 @@
+# Identity and Access Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox syntax for tracking.
+
+**Goal** Connect OIDC authentication with SCIM provisioning, enforce current permissions and explain access and activity in the portal.
+**Architecture** One installation stores encrypted provider settings and policy revision. Serialize directory and account changes under the installation lock, materialize effective grants using existing users and user_teams, revoke sessions and devices transactionally. PostgreSQL, FastAPI, React and disposable Compose tests.
+
+### 1. Directory and policy
+- [ ] In tests/federation_smoke.py exercise GET /scim/v2/Groups, membership PATCH and login after removal. Expect missing route before changes.
+- [ ] Add backend/migrations/versions/0012_directory.py, backend/scim_groups.py, extend backend/scim.py for core users, discovery, group provisioning and secret management. Keep existing proxy path. Reject non-directory members, preserve inactive state, reserve deleted identifiers.
+- [ ] Add backend/access.py and backend/migrations/versions/0013_access.py. Use immutable group keys, preview mappings and enrollment, local suspension, recovery controls, group resolution and transactional revocation. Update backend/identity.py for password and device restrictions and shared expiry. Include routers in backend/app.py.
+- [ ] Run python3.12 -B tests/federation_smoke.py and tests/identity_smoke.py. Expect zero exit. Review spec then quality and commit.
+
+### 2. OIDC
+- [ ] Extend tests/federation_smoke.py for configuration test, stale callback, OIDC-only creation, invalid groups, combined account binding and revocation. Expect failures before policy integration.
+- [ ] Update backend/federation.py and add backend/provider.py and migration 0014 for encrypted configuration and administrator-bound test callbacks. Apply exact issuer, subject and optional confirmed stable identifier, deny fallback, require fresh proof before activation. Preserve environment mode.
+- [ ] Repeat federation smoke and check link, expiry, disabled users and independent recovery access. Review and commit.
+
+### 3. Administration
+- [ ] Extend tests/browser_smoke.py for identity configuration, preview, access explanations and audit filters on desktop and mobile. Verify missing controls before adding screens.
+- [ ] Implement backend/reporting.py and instrument backend/marketplace.py and backend/distribution.py for successful reads. Use existing catalog and review rules. Add portal/src/access.tsx and integrate portal/src/main.tsx, portal/src/federation.tsx and portal/src/styles.css. Use one-time secret display and separate sign-in test window.
+- [ ] Run npm ci, npm run lint, npm test and npm run build in portal, then python3.12 -B tests/browser_smoke.py. Expect zero exit. Review and commit.
+
+### 4. Verification
+- [ ] Document modes, provider setup, trust, delay and recovery in docs/federation.md and link README.md. Verify mock coverage separately from live services.
+- [ ] Run python3.12 -B -m unittest discover -s tests, python3.12 -B tests/distribution_files.py and each tests/*_smoke.py sequentially with time limits. Check git diff --check, clean working tree and test cleanup. Review the whole branch before local integration. No push or release.
