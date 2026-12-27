@@ -79,7 +79,7 @@ def in_scope(user, team, department):
 
 
 def version_info(row):
-    result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason")}
+    result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason", "case_results")}
     return dict(result, id=str(row["id"]), created_at=row["created_at"].isoformat())
 
 
@@ -88,7 +88,7 @@ async def catalog(user, released_only=False, slug=None):
     async with engine.connect() as conn:
         rows = await query(conn, """
             SELECT s.slug, s.owner_id::text, s.team_id::text, s.department_id::text,
-                   v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason,
+                   v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason, v.case_results,
                    v.decision, v.status, v.created_at
             FROM skills s JOIN skill_versions v ON v.slug=s.slug
             WHERE (:admin OR (
@@ -229,15 +229,25 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
 async def activate(conn, slug, vid):
     # Callers hold the skill lock across the latest-version test and publication.
     row = (await query(conn, """
-        UPDATE skill_versions SET status='released'
-        WHERE slug=:slug AND id=:id AND status='pending' AND decision='approved'
-          AND scan='passed' AND coverage=manifest AND manifest ? 'SKILL.md'
-          AND evaluation='passed' AND passed>0 AND passed=jsonb_array_length(cases)
-          AND sequence=(SELECT max(sequence) FROM skill_versions WHERE slug=:slug)
-        RETURNING id
+        WITH evidence AS (
+            SELECT id, (coverage IS NOT DISTINCT FROM manifest AND manifest ? 'SKILL.md') AS scanned,
+                   (passed>0 AND passed=jsonb_array_length(cases)
+                    AND case_results=array_fill(true, ARRAY[jsonb_array_length(cases)])) AS evaluated
+            FROM skill_versions WHERE slug=:slug AND id=:id AND status='pending'
+              AND decision='approved' AND scan='passed' AND evaluation='passed'
+              AND sequence=(SELECT max(sequence) FROM skill_versions WHERE slug=:slug)
+        )
+        UPDATE skill_versions v SET
+            status=CASE WHEN scanned AND evaluated THEN 'released' ELSE 'pending' END,
+            scan=CASE WHEN scanned THEN 'passed' ELSE 'error' END,
+            evaluation=CASE WHEN evaluated THEN 'passed' ELSE 'error' END,
+            reason=CASE WHEN NOT scanned THEN 'Incomplete scan coverage'
+                        WHEN NOT evaluated THEN 'Incomplete evaluation results' ELSE '' END
+        FROM evidence e WHERE v.id=e.id RETURNING v.status
     """, slug=slug, id=vid)).first()
     if row:
-        await audit(conn, None, "skill.release", str(vid))
+        action = "skill.release" if row.status == "released" else "skill.invalid_checks"
+        await audit(conn, None, action, str(vid))
 
 
 async def pending(conn, slug, vid, user):
@@ -272,7 +282,7 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
             raise HTTPException(409, "No failed checks")
         await query(conn, """
             UPDATE skill_versions SET scan='pending', coverage=NULL, evaluation='pending',
-                passed=0, reason='' WHERE id=:id
+                passed=0, case_results='{}', reason='' WHERE id=:id
         """, id=vid)
         await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
         await audit(conn, user["id"], "skill.retry", str(vid))

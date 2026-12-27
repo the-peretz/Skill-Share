@@ -26,27 +26,26 @@ async def claim():
 
 async def check(job):
     if job.attempts > 3:
-        return "error", "pending", 0, "Check timed out"
+        return "error", "pending", [], "Check timed out"
     try:
         files = await asyncio.to_thread(storage.verified, job.id, job.manifest)
         async with asyncio.timeout(30):
             if not await checks.scan(files, job.manifest):
-                return "failed", "pending", 0, "Static scan flagged package content"
+                return "failed", "pending", [], "Static scan flagged package content"
     except Exception:
-        return "error", "pending", 0, "Storage or scanner verification failed"
+        return "error", "pending", [], "Storage or scanner verification failed"
     if not checks.enabled:
-        return "passed", "unavailable", 0, "Configure MODEL_BASE_URL and MODEL_NAME"
-    passed = 0
+        return "passed", "unavailable", [], "Configure MODEL_BASE_URL and MODEL_NAME"
+    results = []
     try:
         for case in job.cases:
             output = await checks.generate(files["SKILL.md"], case["input"])
-            if case["contains"] and all(term in output for term in case["contains"]):
-                passed += 1
+            results.append(bool(case["contains"]) and all(term in output for term in case["contains"]))
     except Exception:
-        return "passed", "error", passed, "Model request or response failed"
-    if not passed or passed != len(job.cases):
-        return "passed", "failed", passed, "One or more evaluation cases failed"
-    return "passed", "passed", passed, ""
+        return "passed", "error", results, "Model request or response failed"
+    if not results or not all(results):
+        return "passed", "failed", results, "One or more evaluation cases failed"
+    return "passed", "passed", results, ""
 
 
 async def process(job):
@@ -63,7 +62,7 @@ async def process(job):
         """, vid=job.id, lease=job.lease)).first()
         if not row or not result:
             return
-        scan, evaluation, passed, reason = result
+        scan, evaluation, results, reason = result
         await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {reason}")
         if "error" in result and job.attempts < 3:
             await query(conn, """
@@ -73,9 +72,9 @@ async def process(job):
             return
         await query(conn, """
             UPDATE skill_versions SET scan=:scan, coverage=CAST(:coverage AS jsonb),
-                evaluation=:evaluation, passed=:passed, reason=:reason WHERE id=:vid
+                evaluation=:evaluation, passed=:passed, case_results=:results, reason=:reason WHERE id=:vid
         """, scan=scan, coverage=json.dumps(job.manifest) if scan == "passed" else None,
-                    evaluation=evaluation, passed=passed, reason=reason, vid=job.id)
+                    evaluation=evaluation, passed=sum(results), results=results, reason=reason, vid=job.id)
         await activate(conn, job.slug, job.id)
 
 

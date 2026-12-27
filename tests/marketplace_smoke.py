@@ -92,7 +92,7 @@ def exercise():
     origin = check_ready()
     assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
     call(first + "/retry", owner, {})
-    wait(first, status="released")
+    wait(first, status="released", case_results=[True, True])
     assert call(first, reader)["files"] == files
     assert call(first, cli)["files"] == files
     call("skills", reader, dict(body, version="1.0.1"), 403)
@@ -111,7 +111,7 @@ def exercise():
     latest = submit("1.0.3", cases=[{"input": "hello", "contains": ["missing"]}])
     call(stale + "/review", admin, approve, 409)
     call(latest + "/review", admin, approve)
-    wait(latest, evaluation="failed", status="pending")
+    wait(latest, evaluation="failed", status="pending", case_results=[False])
     rejected = submit("1.0.4")
     call(rejected + "/review", admin, {"decision": "rejected"})
     wait(rejected, status="rejected")
@@ -125,10 +125,20 @@ def exercise():
     wait(partial, scan="passed", evaluation="passed")
     sql("UPDATE skill_versions SET coverage=coverage-'notes/test.txt' WHERE version='1.0.5'")
     assert call(partial + "/review", admin, approve)["status"] == "pending"
+    wait(partial, scan="error")
     empty = submit("1.0.6")
     wait(empty, evaluation="passed")
     sql("UPDATE skill_versions SET passed=0 WHERE version='1.0.6'")
     assert call(empty + "/review", admin, approve)["status"] == "pending"
+    wait(empty, evaluation="error")
+    bad_result = submit("1.0.61")
+    wait(bad_result, evaluation="passed")
+    sql("UPDATE skill_versions SET case_results=ARRAY[true,false] WHERE version='1.0.61'")
+    assert call(bad_result + "/review", admin, approve)["evaluation"] == "error"
+    assert call(bad_result + "/retry", owner, {})["case_results"] == []
+    wait(bad_result, status="released", case_results=[True, True])
+    manifest = call(slug + "/manifest", reader)
+    assert manifest["version"] == "1.0.61"
     slow = submit("1.0.7", cases=[{"input": "wait", "contains": ["Unassigned"]}])
     call(slow + "/review", admin, approve)
     submit("1.0.8")
@@ -137,9 +147,9 @@ def exercise():
     origin = check_ready()
     assert not call("capabilities", owner)["evaluation"]
     assert call(slug + "/manifest", cli) == manifest
-    assert sql("SELECT count(*) FROM skill_versions WHERE status='released'") == "1"
+    assert sql("SELECT count(*) FROM skill_versions WHERE status='released'") == "2"
     assert any(event["action"] == "skill.release" for event in call("audit", admin))
-    path = "/packages/" + first.split("/")[-1]
+    path = "/packages/" + bad_result.split("/")[-1]
     compose("exec", "-T", "api", "python", "-c", f"import os; os.chmod('{path}', 0o600); open('{path}', 'w').write('{{}}')")
     call(slug + "/download", reader, status=503)
     call(slug + "/manifest", reader, status=503)

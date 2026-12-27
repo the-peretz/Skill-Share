@@ -27,6 +27,7 @@ def upgrade():
             scan text NOT NULL DEFAULT 'pending',
             coverage jsonb,
             evaluation text NOT NULL DEFAULT 'pending',
+            case_results boolean[] NOT NULL DEFAULT '{}',
             passed integer NOT NULL DEFAULT 0,
             decision text NOT NULL DEFAULT 'pending',
             status text NOT NULL DEFAULT 'pending',
