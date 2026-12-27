@@ -414,6 +414,9 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         ))}
       </div>
       {v.reason && <p>{v.reason}</p>}
+      {current && v.decision !== "approved" && v.approval_blocked && (
+        <p role="status">{v.approval_blocked}</p>
+      )}
       {current && !w.capabilities.evaluation && (
         <ModelNotice admin={w.user.is_admin} />
       )}
@@ -459,7 +462,7 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         <div className="row">
           {canReview(w.user, s) && (
             <>
-              {v.decision !== "approved" && (
+              {v.decision !== "approved" && !v.approval_blocked && (
                 <button
                   className="primary"
                   disabled={busy}

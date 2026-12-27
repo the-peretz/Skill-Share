@@ -2,6 +2,7 @@
 import asyncio
 from io import BytesIO
 import json
+import os
 import re
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -14,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 import checks
 import gateway
 import connectors
-from database import engine
+from database import engine, external
 import identity
 from identity import audit, query
 import storage
@@ -90,9 +91,28 @@ def can_review(user, skill):
     )
 
 
-def version_info(row):
+policy = os.getenv("REQUIRE_INDEPENDENT_APPROVAL", str(external)).lower()
+if policy not in ("true", "false", "1", "0"):
+    raise ValueError("Set REQUIRE_INDEPENDENT_APPROVAL to true or false")
+independent = policy in ("true", "1")
+
+
+def approval_block(row, user):
+    if independent and row["status"] == "pending":
+        if not row["submitted_by"]:
+            return "Submit a new version because the original submitter is unknown."
+        if str(row["submitted_by"]) == user["id"]:
+            return "You submitted this version. Ask another eligible reviewer to approve it."
+    return None
+
+
+def version_info(row, user):
     result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason", "case_results")}
-    return dict(result, id=str(row["id"]), created_at=row["created_at"].isoformat())
+    if independent and row["status"] == "pending" and row["decision"] == "approved":
+        if not row["submitted_by"] or not row["approved_by"] or row["submitted_by"] == row["approved_by"]:
+            result["decision"] = "pending"
+    return dict(result, approval_blocked=approval_block(row, user), id=str(row["id"]),
+                created_at=row["created_at"].isoformat())
 
 
 async def catalog(user, released_only=False, slug=None):
@@ -102,7 +122,7 @@ async def catalog(user, released_only=False, slug=None):
             SELECT s.slug, s.owner_id::text, s.team_id::text, s.department_id::text,
                    (SELECT count(*) FROM installs i WHERE i.slug=s.slug) AS install_count,
                    v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason, v.case_results,
-                   v.decision, v.status, v.created_at
+                   v.decision, v.status, v.created_at, v.submitted_by, v.approved_by
             FROM skills s JOIN skill_versions v ON v.slug=s.slug
             WHERE (:admin OR (
                 (s.team_id IS NULL OR EXISTS (SELECT 1 FROM user_teams t
@@ -118,7 +138,7 @@ async def catalog(user, released_only=False, slug=None):
     skills = {}
     for row in rows.mappings():
         key = row["slug"]
-        version = version_info(row)
+        version = version_info(row, user)
         if key not in skills:
             skills[key] = {field: row[field] for field in (
                 "slug", "owner_id", "team_id", "department_id", "name", "description", "install_count")}
@@ -225,10 +245,10 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
             if (skill.team_id, skill.department_id) != (body.team_id, body.department_id):
                 raise HTTPException(409, "Scope is fixed for this skill")
             result = await query(conn, """
-                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases)
+                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, submitted_by)
                 VALUES (:id, :slug, :version, :name, :description, CAST(:manifest AS jsonb),
-                        CAST(:cases AS jsonb)) RETURNING *
-            """, id=vid, slug=body.slug, version=body.version, name=body.name,
+                        CAST(:cases AS jsonb), :actor) RETURNING *
+            """, id=vid, actor=user["id"], slug=body.slug, version=body.version, name=body.name,
                                  description=body.description, manifest=json.dumps(storage.manifest(body.files)),
                                  cases=json.dumps([case.model_dump() for case in body.cases]))
             await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
@@ -237,7 +257,7 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
                 await asyncio.to_thread(storage.store.put, vid, body.files)
             except Exception:
                 raise HTTPException(503, "Package storage unavailable") from None
-            return version_info(result.mappings().one())
+            return version_info(result.mappings().one(), user)
     except IntegrityError:
         raise HTTPException(409, "Duplicate version or unknown scope") from None
 
@@ -251,6 +271,7 @@ async def activate(conn, slug, vid):
                     AND case_results=array_fill(true, ARRAY[jsonb_array_length(cases)])) AS evaluated
             FROM skill_versions WHERE slug=:slug AND id=:id AND status='pending'
               AND decision='approved' AND scan='passed' AND evaluation='passed'
+              AND (NOT :independent OR submitted_by <> approved_by)
               AND sequence=(SELECT max(sequence) FROM skill_versions WHERE slug=:slug)
         )
         UPDATE skill_versions v SET
@@ -260,7 +281,7 @@ async def activate(conn, slug, vid):
             reason=CASE WHEN NOT scanned THEN 'Incomplete scan coverage'
                         WHEN NOT evaluated THEN 'Incomplete evaluation results' ELSE '' END
         FROM evidence e WHERE v.id=e.id RETURNING v.status
-    """, slug=slug, id=vid)).first()
+    """, slug=slug, id=vid, independent=independent)).first()
     if row:
         if row.status == "released":
             await connectors.enqueue(conn, vid)
@@ -283,13 +304,17 @@ async def pending(conn, slug, vid, user, *, reviewing=False):
 @router.post("/skills/{slug}/versions/{vid}/review")
 async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.current_user)):
     async with engine.begin() as conn:
-        await pending(conn, slug, vid, user, reviewing=True)
+        row = await pending(conn, slug, vid, user, reviewing=True)
+        if body.decision == "approved" and (reason := approval_block(row, user)):
+            raise HTTPException(403, reason)
+        approver = user["id"] if independent and body.decision == "approved" else None
         await query(conn, """
-            UPDATE skill_versions SET decision=:decision, status=:status WHERE id=:id
-        """, id=vid, decision=body.decision, status="rejected" if body.decision == "rejected" else "pending")
+            UPDATE skill_versions SET decision=:decision, approved_by=:actor, status=:status WHERE id=:id
+        """, id=vid, actor=approver, decision=body.decision,
+                           status="rejected" if body.decision == "rejected" else "pending")
         await audit(conn, user["id"], "skill." + body.decision, str(vid))
         await activate(conn, slug, vid)
-        return version_info(await latest(conn, slug))
+        return version_info(await latest(conn, slug), user)
 
 
 @router.post("/skills/{slug}/versions/{vid}/retry")
@@ -304,7 +329,7 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
         """, id=vid)
         await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
         await audit(conn, user["id"], "skill.retry", str(vid))
-        return version_info(await latest(conn, slug))
+        return version_info(await latest(conn, slug), user)
 
 
 @router.get("/capabilities")

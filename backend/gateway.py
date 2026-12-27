@@ -18,6 +18,7 @@ from pydantic import Field, SecretStr
 
 import identity
 from database import engine
+from secret_files import secret
 
 router = APIRouter(prefix="/api/gateway", dependencies=[Depends(identity.admin)])
 key_file = Path("/gateway/master.key")
@@ -62,7 +63,8 @@ def cipher(*, create=False):
 
 async def configure(conn):
     global active, managed
-    base, model, key = (os.getenv(name, "") for name in ("MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"))
+    base, model = os.getenv("MODEL_BASE_URL", ""), os.getenv("MODEL_NAME", "")
+    key = secret("MODEL_API_KEY")
     managed = bool(base or model or key)
     row = (await identity.query(conn, "SELECT id, gateway_ciphertext FROM installation")).one()
     try:

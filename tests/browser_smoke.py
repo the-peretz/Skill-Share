@@ -54,6 +54,11 @@ def journey(page, secret):
     page.get_by_label("Input", exact=True).fill("Mira will prepare the agenda by Thursday.")
     page.get_by_placeholder("One per line").fill("Mira\nThursday")
     button("Submit for review").click()
+    page.get_by_text("You submitted this version.", exact=False).wait_for()
+    assert not button("Approve").count()
+    # Return to the local default for the single-user onboarding journey.
+    compose(*FIXTURE, "up", "--wait", "--wait-timeout", "60", "api", timeout=90)
+    button("Refresh").click()
     button("Approve").click()
     deadline = time.monotonic() + 25
     page.get_by_text("approved", exact=True).first.wait_for()
@@ -83,7 +88,7 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     print(f"Testing {PROJECT}", flush=True)
     try:
-        compose(*FIXTURE, "up", "--build", "--wait", "--wait-timeout", "100", timeout=400)
+        compose(*FIXTURE, "-f", "tests/strict.yaml", "up", "--build", "--wait", "--wait-timeout", "100", timeout=400)
         url = "http://" + compose(*FIXTURE, "port", "web", "8080")
         secret = compose("exec", "-T", "api", "python", "-m", "identity")
         with sync_playwright() as driver:

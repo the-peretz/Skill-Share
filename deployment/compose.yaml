@@ -4,6 +4,9 @@ services:
       file: ../docker-compose.yml
       service: scanner
   migrate:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
     build: ../backend
     command: ["python", "-m", "schema"]
     environment:
@@ -11,27 +14,35 @@ services:
       DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
     secrets: [migration_url]
   api:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
     secrets: [runtime_url]
     build: ../backend
     networks: [default, checks]
     environment:
       DATABASE_URL_FILE: /run/secrets/runtime_url
       DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
+      REQUIRE_INDEPENDENT_APPROVAL: ${REQUIRE_INDEPENDENT_APPROVAL:-true}
       GITHUB_IMPORT_ENABLED: ${GITHUB_IMPORT_ENABLED:-}
       GITHUB_SYNC_ENABLED: ${GITHUB_SYNC_ENABLED:-}
       GITHUB_SYNC_REPO: ${GITHUB_SYNC_REPO:-}
       GITHUB_SYNC_TOKEN: ${GITHUB_SYNC_TOKEN:-}
+      GITHUB_SYNC_TOKEN_FILE: ${GITHUB_SYNC_TOKEN_FILE:-}
       SLACK_ENABLED: ${SLACK_ENABLED:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL_FILE: ${SLACK_WEBHOOK_URL_FILE:-}
       OIDC_ENABLED: ${OIDC_ENABLED:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
       OIDC_AUTHORIZATION_URL: ${OIDC_AUTHORIZATION_URL:-}
       OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
       SCIM_ENABLED: ${SCIM_ENABLED:-}
       SCIM_TOKEN: ${SCIM_TOKEN:-}
+      SCIM_TOKEN_FILE: ${SCIM_TOKEN_FILE:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public HTTPS origin}
       PACKAGE_STORAGE: ${PACKAGE_STORAGE:-local}
       S3_BUCKET: ${S3_BUCKET:-}
@@ -41,6 +52,7 @@ services:
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_API_KEY_FILE: ${MODEL_API_KEY_FILE:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

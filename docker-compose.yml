@@ -14,8 +14,10 @@ services:
       timeout: 3s
       retries: 20
   scanner:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     build: ./backend
-    command: ["uvicorn", "scanner:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "scanner:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8000"]
     read_only: true
     networks: [checks]
   api:
@@ -23,27 +25,33 @@ services:
     security_opt: ["no-new-privileges:true"]
     networks: [default, checks]
     environment:
+      REQUIRE_INDEPENDENT_APPROVAL: ${REQUIRE_INDEPENDENT_APPROVAL:-false}
       GITHUB_IMPORT_ENABLED: ${GITHUB_IMPORT_ENABLED:-}
       GITHUB_SYNC_ENABLED: ${GITHUB_SYNC_ENABLED:-}
       GITHUB_SYNC_REPO: ${GITHUB_SYNC_REPO:-}
       GITHUB_SYNC_TOKEN: ${GITHUB_SYNC_TOKEN:-}
+      GITHUB_SYNC_TOKEN_FILE: ${GITHUB_SYNC_TOKEN_FILE:-}
       SLACK_ENABLED: ${SLACK_ENABLED:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL_FILE: ${SLACK_WEBHOOK_URL_FILE:-}
       OIDC_ENABLED: ${OIDC_ENABLED:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
       OIDC_AUTHORIZATION_URL: ${OIDC_AUTHORIZATION_URL:-}
       OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
       SCIM_ENABLED: ${SCIM_ENABLED:-}
       SCIM_TOKEN: ${SCIM_TOKEN:-}
+      SCIM_TOKEN_FILE: ${SCIM_TOKEN_FILE:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       MODEL_ENCRYPTION_KEY_FILE: ${MODEL_ENCRYPTION_KEY_FILE:-}
       MODEL_ALLOWED_BASE_URLS: ${MODEL_ALLOWED_BASE_URLS:-}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_API_KEY_FILE: ${MODEL_API_KEY_FILE:-}
     build: ./backend
     depends_on:
       scanner:
@@ -63,6 +71,10 @@ services:
       retries: 10
 
   web:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=128m,mode=1777,noexec,nosuid,nodev"]
     build: ./portal
     depends_on:
       api:

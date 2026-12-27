@@ -23,7 +23,8 @@ def compose(*args, timeout=30):
            if k in ("HOME", "PATH", "TMPDIR", "XDG_RUNTIME_DIR") or k.startswith("DOCKER_")}
     if STACK == ROOT / "deployment/compose.yaml":
         # deployment_smoke explicitly supplies fixture values for interpolation.
-        env.update({k: os.environ[k] for k in ("DATABASE_URL_FILE", "MIGRATION_DATABASE_URL_FILE", "PUBLIC_ORIGIN")})
+        env.update({k: os.environ[k] for k in ("DATABASE_URL_FILE", "MIGRATION_DATABASE_URL_FILE",
+                                                         "PUBLIC_ORIGIN", "TLS_CHAIN_FILE", "TLS_KEY_FILE")})
     env.update(API_PORT="0", WEB_PORT="0", COMPOSE_PARALLEL_LIMIT="1")
     result = subprocess.run(
         ["docker", "compose", "--env-file", os.devnull, "-f", str(STACK), "-p", PROJECT, *args],

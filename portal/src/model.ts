@@ -22,6 +22,7 @@ export interface Version {
   scan: string;
   evaluation: string;
   decision: string;
+  approval_blocked: string | null;
   reason: string;
   case_results: boolean[];
   created_at: string;

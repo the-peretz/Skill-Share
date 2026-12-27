@@ -8,6 +8,22 @@ that version. A newer submission supersedes pending versions, including approved
 ones whose checks are in flight. Recency follows submission order. The last
 release stays available while another submission is under review.
 
+## Independent approval
+
+Production Compose enables `REQUIRE_INDEPENDENT_APPROVAL=true`. Every version
+records who submitted it, which may differ from the skill owner. An eligible
+reviewer with a different account must approve it in the portal or via MCP.
+This applies to administrators too. Submitters with review permissions can
+still reject their own version. Use distinct accounts for each person.
+
+The local Compose stack defaults to `false` for single-person onboarding.
+Set the flag to `true` and recreate the API to exercise the production policy.
+Stop writers before changing policy or upgrading. Under this policy, pending
+versions approved before migration 0010 or while the flag was off require
+fresh approval. Migration 0010 recovers the submitter from a unique submission
+audit event. If that record is missing or ambiguous, submit a new version.
+Existing releases stay available.
+
 ## Model configuration
 
 Administrators can [configure a gateway](local-model.md) in **Manage → LLM gateway**. Leave it disabled for local review without evaluation. Existing operator settings take precedence.

@@ -1,6 +1,6 @@
 # Deploy with external PostgreSQL
 
-Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`. Stop API writers during upgrades. Compose runs a one-shot migration before starting the API. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
+Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`, or use the [HTTPS overlay](#serve-https-with-nginx). Stop API writers during upgrades. Compose runs a one-shot migration before starting the API. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
 
 ## Provision PostgreSQL
 
@@ -36,6 +36,40 @@ docker compose -p skill-share-production --env-file /etc/skill-share/production.
 
 Complete setup over HTTPS and check `/health/ready`. Configure a [model](../docs/local-model.md) for releases. [OIDC and SCIM](../docs/federation.md) and [GitHub and Slack](../docs/connectors.md) remain opt-in. Test a submission, scan, approval and download before inviting users. Database readiness alone cannot confirm storage access.
 
+Production requires [independent approval](../docs/marketplace.md#independent-approval) by default. Provision a second eligible reviewer before publishing. The API starts only with exactly one expected schema revision and reports unavailable if that changes.
+
+## Serve HTTPS with Nginx
+
+[https.yaml](https.yaml) replaces the loopback listener with HTTPS on host port 443 using Docker Compose with `!override` support. Restrict ingress to your intended audience. Supply a PEM chain for the hostname in `PUBLIC_ORIGIN` and its matching unencrypted private key. Store both outside the checkout. Grant web container UID 101 read access and keep the private key inaccessible to other users. Add the following host paths to the protected production environment file.
+
+```dotenv
+TLS_CHAIN_FILE=/etc/skill-share/tls/fullchain.pem
+TLS_KEY_FILE=/etc/skill-share/tls/private.pem
+```
+
+Use both files for all Compose commands, including the initial startup.
+
+```sh
+docker compose -p skill-share-production --env-file /etc/skill-share/production.env -f deployment/compose.yaml -f deployment/https.yaml up -d --build --wait
+```
+
+The operator manages issuance and renewal. Recreate `web` with `up -d --force-recreate --no-deps web` after rotating files. Verify the certificate and readiness over HTTPS. The overlay enables one year of HSTS for the host. Nginx and the API cap request bodies at 8 MiB including chunked requests. Nginx drops request logs and HTTP error logs, and Uvicorn access logging is disabled to protect sensitive query parameters. Use health probes and application audit events for monitoring. Apply equivalent log controls to any external ingress.
+
+## Mount optional credentials
+
+The API accepts `GITHUB_SYNC_TOKEN_FILE`, `SLACK_WEBHOOK_URL_FILE`, `OIDC_CLIENT_SECRET_FILE`, `SCIM_TOKEN_FILE` and `MODEL_API_KEY_FILE` as **container paths**. Leave the corresponding inline variable empty. Supply one nonempty UTF-8 line per file, readable by UID 10001. Mount only each enabled integration's files into the API. For example, add this Compose override with another `-f` argument for SCIM, enable SCIM per the federation guide and recreate the API after rotation.
+
+```yaml
+services:
+  api:
+    environment:
+      SCIM_TOKEN_FILE: /run/secrets/scim_token
+    secrets: [scim_token]
+secrets:
+  scim_token:
+    file: /etc/skill-share/scim.token
+```
+
 ## Use S3 instead of the named package volume
 
 Choose storage before uploading. For S3 use these settings in the private file, substituting the bucket and region.
@@ -62,4 +96,4 @@ terraform -chdir=deployment/terraform validate
 
 These checks download a provider and validate configuration locally. For actual deployment configure protected state, retain the provider lock file, supply `region` and `bucket_name`, and review the plan, costs, retention and recovery procedures in your own account. The bucket has destruction protection. Versioning incurs ongoing storage charges.
 
-Run `python3 -B tests/deployment_smoke.py` with Docker Compose and OpenSSL supporting `-addext` to check a temporary TLS database and stubbed S3 requests. No cloud account is required.
+Run `python3 -B tests/deployment_smoke.py` with Docker Compose and OpenSSL supporting `-addext` to check temporary HTTPS and database TLS endpoints, independent approvals and stubbed S3 requests. No cloud account is required.

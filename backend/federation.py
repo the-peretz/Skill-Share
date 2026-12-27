@@ -13,6 +13,7 @@ from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 
 from database import engine
+from secret_files import secret
 from distribution import public_origin
 from identity import (Input, Secret, admin, audit, authenticated, digest, limit,
                       lock_portal_session, new_session, query)
@@ -32,7 +33,7 @@ def configure():
         if flag not in {"true", "1"}:
             raise ValueError(f"Set {integration}_ENABLED to true or false")
         if integration == "SCIM":
-            token = os.getenv("SCIM_TOKEN", "")
+            token = secret("SCIM_TOKEN")
             if not (token.isascii() and token.isprintable() and 43 <= len(token) <= 256
                     and " " not in token and len(set(token)) >= 12):
                 raise ValueError("Generate SCIM_TOKEN with secrets.token_urlsafe(32) or disable SCIM")
@@ -40,7 +41,7 @@ def configure():
             continue
         for key in ("PUBLIC_ORIGIN", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_ISSUER",
                     "OIDC_AUTHORIZATION_URL", "OIDC_TOKEN_URL", "OIDC_JWKS_URL"):
-            value = os.getenv(key, "")
+            value = secret(key) if key == "OIDC_CLIENT_SECRET" else os.getenv(key, "")
             if not value.strip():
                 raise ValueError(f"Set {key} or disable OIDC")
             if key == "PUBLIC_ORIGIN":

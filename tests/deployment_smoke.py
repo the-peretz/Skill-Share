@@ -1,13 +1,33 @@
 """Exercise the deployment example against a disposable PostgreSQL TLS endpoint."""
+from http.client import HTTPConnection, HTTPSConnection
 import json
 import os
 from pathlib import Path
 import signal
+import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import runtime_smoke as runtime
+
+
+def check_requests(client):
+    path = "/health/live?code=fixture-private-query"
+    client.request("GET", path)
+    response = client.getresponse()
+    assert response.status == 200
+    response.read()
+    if isinstance(client, HTTPSConnection):
+        for header in ("Strict-Transport-Security", "Content-Security-Policy",
+                       "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy"):
+            assert response.getheader(header), header
+    client.request("POST", "/api/login", headers={"Content-Length": str(8 * 1024 * 1024 + 1)})
+    assert client.getresponse().status == 413
+    client.close()
+    client.request("POST", "/api/login", [b"x" * (1024 * 1024)] * 8 + [b"x"], encode_chunked=True)
+    assert client.getresponse().status == 413
+    client.close()
 
 
 def main():
@@ -17,25 +37,33 @@ def main():
         directory = Path(tmp)
         cert, key = directory / "server.crt", directory / "server.key"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                        "-days", "1", "-subj", "/CN=db", "-addext", "subjectAltName=DNS:db",
+                        "-days", "1", "-subj", "/CN=db", "-addext", "subjectAltName=DNS:db,IP:127.0.0.1",
                         "-keyout", key, "-out", cert], check=True, timeout=15,
                        stderr=subprocess.PIPE)
+        key.chmod(0o444)  # Disposable fixture only
         stack = runtime.ROOT / "deployment/compose.yaml"
         runtime_url, migration_url = directory / "runtime", directory / "migration"
         for path, role in ((runtime_url, "skillshare_runtime"), (migration_url, "skillshare_owner")):
             path.write_text(f"postgresql://{role}:fixture@db/skillshare\n")
             path.chmod(0o444)  # UID 10001 inside Docker, fake credentials only
-        variables = {"DATABASE_URL_FILE": str(runtime_url),
+        variables = {"TLS_CHAIN_FILE": str(cert), "TLS_KEY_FILE": str(key),
+                     "DATABASE_URL_FILE": str(runtime_url),
                      "MIGRATION_DATABASE_URL_FILE": str(migration_url),
                      "PUBLIC_ORIGIN": "https://example.invalid"}
         # Never interpolate operator integration settings into the fixture.
         environment = {k: v for k, v in os.environ.items()
                        if k in ("HOME", "PATH", "TMPDIR", "XDG_RUNTIME_DIR") or k.startswith("DOCKER_")}
         with patch.dict(os.environ, {**environment, **variables}, clear=True), patch.object(runtime, "STACK", stack):
-            config = json.loads(runtime.compose("--env-file", "/dev/null",
+            config = json.loads(runtime.compose("-f", str(stack.with_name("https.yaml")),
                                                 "config", "--format", "json"))
         assert set(config["services"]) == {"api", "web", "scanner", "migrate"}
+        web = config["services"]["web"]
+        assert [p["target"] for p in web["ports"]] == [8443]
+        web["ports"] = ["127.0.0.1:0:8443"]
         api = config["services"]["api"]
+        for service in config["services"].values():
+            assert service["read_only"] and service["cap_drop"] == ["ALL"]
+            assert "no-new-privileges:true" in service["security_opt"]
         assert all(v["target"] != "/var/run/postgresql" for v in api["volumes"])
         assert not config["services"]["scanner"].get("environment")
         migrate = config["services"]["migrate"]
@@ -72,8 +100,31 @@ def main():
         with patch.object(runtime, "STACK", directory / "compose.json"):
             runtime.STACK.write_text(json.dumps(config))
             try:
-                runtime.compose("up", "--build", "--wait", "--wait-timeout", "60", "api", timeout=300)
-                runtime.check_ready()
+                runtime.compose("up", "--build", "--wait", "--wait-timeout", "60", "web", timeout=300)
+                origin = runtime.check_ready()
+                runtime.sql("INSERT INTO alembic_version VALUES ('extra')")
+                runtime.probe(origin, "ready", 503, {"detail": "unavailable"})
+                runtime.compose("exec", "-T", "api", "python", "-c", """
+import asyncio
+from app import app, lifespan
+
+async def check():
+    try:
+        async with lifespan(app):
+            raise AssertionError("ambiguous schema reached startup")
+    except RuntimeError as error:
+        assert "migrations" in str(error)
+
+asyncio.run(check())
+""")
+                runtime.sql("DELETE FROM alembic_version WHERE version_num='extra'")
+                check_requests(HTTPConnection(origin, timeout=10))
+                tls = ssl.create_default_context(cafile=str(cert))
+                check_requests(HTTPSConnection(runtime.compose("port", "web", "8443"),
+                                               context=tls, timeout=10))
+                assert "fixture-private-query" not in runtime.compose("logs", "api", "web")
+                runtime.compose("exec", "-T", "api", "python", "-c",
+                                (runtime.ROOT / "tests/production_contract.py").read_text())
                 print(runtime.compose("exec", "-T", "api", "python", "-c",
                                       (runtime.ROOT / "tests/storage_contract.py").read_text()))
                 assert runtime.sql("SELECT tableowner FROM pg_tables WHERE tablename='legacy'") == "skillshare_owner"

@@ -15,6 +15,7 @@ from pydantic import Field
 import checks
 import gateway
 from database import engine
+from secret_files import secret
 from identity import Input, admin, audit, current_user, digest, query
 import storage
 
@@ -40,13 +41,13 @@ def configure():
     import_enabled = enabled("GITHUB_IMPORT")
     if enabled("GITHUB_SYNC"):
         repo = os.getenv("GITHUB_SYNC_REPO", "")
-        token = os.getenv("GITHUB_SYNC_TOKEN", "")
+        token = secret("GITHUB_SYNC_TOKEN")
         if not re.fullmatch(REPO, repo) or not re.fullmatch(r"[!-~]+", token):
             raise RuntimeError("Set GITHUB_SYNC_REPO (owner/repo) and GITHUB_SYNC_TOKEN or disable sync")
         destinations["github"] = repo
         sync_token = token
     if enabled("SLACK"):
-        url = os.getenv("SLACK_WEBHOOK_URL", "")
+        url = secret("SLACK_WEBHOOK_URL")
         if not re.fullmatch(r"https://hooks\.slack\.com/services/[\w-]+/[\w-]+/[\w-]+", url, re.ASCII):
             raise RuntimeError("Set SLACK_WEBHOOK_URL to a Slack incoming webhook or disable Slack")
         destinations["slack"] = url

@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import engine, external
+from request_limit import BodyLimit
 from schema import check_role, head, migrate
 import identity
 import gateway
@@ -21,6 +22,11 @@ import federation
 import scim
 
 
+async def current_schema(connection):
+    revisions = await connection.scalars(text("SELECT version_num FROM alembic_version LIMIT 2"))
+    return revisions.all() == [head]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     connectors.configure()
@@ -28,8 +34,7 @@ async def lifespan(app: FastAPI):
     async with asyncio.timeout(20), engine.begin() as connection:
         if external:
             await check_role(connection, "skillshare_runtime")
-            revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            if revision != head:
+            if not await current_schema(connection):
                 raise RuntimeError("Run database migrations before starting the API")
         else:
             await connection.run_sync(migrate)
@@ -45,6 +50,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(BodyLimit)
 app.include_router(identity.router)
 app.include_router(gateway.router)
 app.include_router(connectors.router)
@@ -71,14 +77,9 @@ async def live():
 async def ready():
     try:
         async with asyncio.timeout(2), engine.connect() as connection:
-            result = await connection.execute(
-                text("""
-                    SELECT installation.id FROM installation, alembic_version
-                    WHERE installation.singleton AND alembic_version.version_num = :head
-                """),
-                {"head": head},
-            )
-            if result.scalar_one() is None:
+            if not await current_schema(connection) or not await connection.scalar(
+                text("SELECT id FROM installation WHERE singleton")
+            ):
                 raise HTTPException(503, "unavailable")
     except (OSError, PostgresError, SQLAlchemyError) as error:
         raise HTTPException(503, "unavailable") from error
