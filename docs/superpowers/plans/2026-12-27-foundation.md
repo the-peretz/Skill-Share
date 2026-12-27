@@ -14,8 +14,8 @@ Run from the independent destination repository. Set SOURCE in the shell to the 
 
 ### Task 1 — Inventory boundary
 
-- [ ] Verify `git check-ignore .migration/report.json` prints the path and `git remote -v` is empty. Capture `git --no-optional-locks -C "$SOURCE" status --porcelain=v1` privately for comparison.
-- [ ] Create `tests/test_inventory.py` with these tests.
+- [x] Verify `git check-ignore .migration/report.json` prints the path and `git remote -v` is empty. Capture `git --no-optional-locks -C "$SOURCE" status --porcelain=v1` privately for comparison.
+- [x] Create `tests/test_inventory.py` with these tests.
 
 ```python
 import unittest
@@ -37,8 +37,8 @@ class InventoryTest(unittest.TestCase):
         self.assertTrue(all(f["blob"] for f in result["files"]))
 ```
 
-- [ ] Run `python3 -B -m unittest discover -s tests -v`. Expect a missing inventory module.
-- [ ] Create `scripts/inventory.py` with this implementation. Review means inspect before reuse. Replace means author a public equivalent, including configuration and build inputs. Exclude means never transfer. None of these labels authorizes copying.
+- [x] Run `python3 -B -m unittest discover -s tests -v`. Expect a missing inventory module.
+- [x] Create `scripts/inventory.py` with this implementation. Review means inspect before reuse. Replace means author a public equivalent, including configuration and build inputs. Exclude means never transfer. None of these labels authorizes copying.
 
 ```python
 import json
@@ -90,14 +90,14 @@ if __name__ == "__main__":
     print(dict(Counter(item["decision"] for item in result["files"])))
 ```
 
-- [ ] Repeat the test command. Expect two passing tests.
-- [ ] Read `scripts/inventory.py` and `tests/test_inventory.py` in full and inspect for private data, paths, credentials and identifying literals before staging. Stop and sanitize any findings.
-- [ ] Run `git add scripts/inventory.py tests/test_inventory.py && git commit -m "Inventory tracked source metadata without exporting files"`.
+- [x] Repeat the test command. Expect two passing tests.
+- [x] Read `scripts/inventory.py` and `tests/test_inventory.py` in full and inspect for private data, paths, credentials and identifying literals before staging. Stop and sanitize any findings.
+- [x] Run `git add scripts/inventory.py tests/test_inventory.py && git commit -m "Inventory tracked source metadata without exporting files"`.
 
 ### Task 2 — Snapshot and review
 
-- [ ] Set `REV=$(git --no-optional-locks -C "$SOURCE" rev-parse HEAD)`. Run `python3 -B scripts/inventory.py "$SOURCE" "$REV"` once. Expect three category totals. If the report exists, verify it against the same revision instead of overwriting it.
-- [ ] Check every entry and the total against Git with this command. Expect exit zero.
+- [x] Set `REV=$(git --no-optional-locks -C "$SOURCE" rev-parse HEAD)`. Run `python3 -B scripts/inventory.py "$SOURCE" "$REV"` once. Expect three category totals. If the report exists, verify it against the same revision instead of overwriting it.
+- [x] Check every entry and the total against Git with this command. Expect exit zero.
 
 ```sh
 python3 -B - "$SOURCE" "$REV" <<'PY'
@@ -112,13 +112,13 @@ PY
 git --no-optional-locks -C "$SOURCE" ls-tree -r "$REV" | wc -l
 ```
 
-- [ ] Inspect tracked dependency declarations, package origins, licensing and test coverage with `git -C "$SOURCE" show "$REV:backend/requirements.txt"`, repeating for `cli/pyproject.toml` and `portal/package.json`. Use `git -C "$SOURCE" ls-tree -r --name-only "$REV"` for notices, binaries and test families. Record unresolved rights as a release blocker. Keep exact private evidence under `.migration/`.
-- [ ] Create `docs/migration.md` with public aggregate counts, a component table mapping dependencies to replacements and tests, license and attribution decisions, and the next runtime slice. Include API, jobs, identity, data, scanner, storage, CLI, MCP, portal, integrations, CI and deployment. Explain disabled evaluation behavior. Do not publish source paths, identities or revisions.
-- [ ] Read `docs/migration.md` in full before staging, remove private references and check all figures against the local report.
-- [ ] Run `git add docs/migration.md && git diff --cached --check && git diff --cached`. Inspect all staged text for private material. Commit with `git commit -m "Map migration dependencies and verification coverage"`.
+- [x] Inspect tracked dependency declarations, package origins, licensing and test coverage with `git -C "$SOURCE" show "$REV:backend/requirements.txt"`, repeating for `cli/pyproject.toml` and `portal/package.json`. Use `git -C "$SOURCE" ls-tree -r --name-only "$REV"` for notices, binaries and test families. Record unresolved rights as a release blocker. Keep exact private evidence under `.migration/`.
+- [x] Create `docs/migration.md` with public aggregate counts, a component table mapping dependencies to replacements and tests, license and attribution decisions, and the next runtime slice. Include API, jobs, identity, data, scanner, storage, CLI, MCP, portal, integrations, CI and deployment. Explain disabled evaluation behavior. Do not publish source paths, identities or revisions.
+- [x] Read `docs/migration.md` in full before staging, remove private references and check all figures against the local report.
+- [x] Run `git add docs/migration.md && git diff --cached --check && git diff --cached`. Inspect all staged text for private material. Commit with `git commit -m "Map migration dependencies and verification coverage"`.
 
 ### Task 3 — Verify isolation
 
-- [ ] Run `git ls-files -s` and verify only regular public files. Run `git status --short --ignored` and check that previews and reports remain ignored.
-- [ ] Compare source status to the initial capture and confirm the source HEAD still matches REV. Investigate differences without modifying that checkout.
-- [ ] Review `git log --format='%an %ae %cn %ce' -p` for sensitive content and private metadata. Check `git diff --check HEAD` and rerun the two tests. Expect no findings and no tracked changes. Keep all external publication disabled.
+- [x] Run `git ls-files -s` and verify only regular public files. Run `git status --short --ignored` and check that previews and reports remain ignored.
+- [x] Compare source status to the initial capture and confirm the source HEAD still matches REV. Investigate differences without modifying that checkout.
+- [x] Review `git log --format='%an %ae %cn %ce' -p` for sensitive content and private metadata. Check `git diff --check HEAD` and rerun the two tests. Expect no findings and no tracked changes. Keep all external publication disabled.
