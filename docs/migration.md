@@ -1,6 +1,6 @@
 # Skill-Share migration inventory
 
-The foundation inventory covers 362 tracked files at a fixed revision. It contains metadata only. No application code has been imported. The independently written [local runtime](../README.md) starts FastAPI and PostgreSQL 16 with Docker Compose. It provides health checks and stores an installation ID through a transactional Alembic migration. Marketplace features are still planned.
+The foundation inventory covers 362 tracked files at a fixed revision. It contains metadata only. No application code has been imported. The independently written [local runtime](../README.md) starts FastAPI and PostgreSQL 16 with Docker Compose. It provides health checks and stores an installation ID through a transactional Alembic migration. The public-facing implementation was written independently because the snapshot did not establish redistribution rights. See the [quick start](../README.md) to run the marketplace.
 
 | Area | Review for reuse | Replace | Exclude |
 | --- | ---: | ---: | ---: |
@@ -13,24 +13,30 @@ The foundation inventory covers 362 tracked files at a fixed revision. It contai
 
 Review candidates include tests. Each file still needs a content and rights check. Replace build inputs, package metadata, deployment settings and environment-specific fixtures with public equivalents. Exclude old distributions, branded images, operational records and private examples. Keep the detailed report local. The inventory script reads committed tree metadata only and refuses to overwrite an existing report.
 
-## Migration order and acceptance tests
+## Implemented surfaces and evidence
 
-| Component | Dependencies and migration work | Evidence required |
+These checks use disposable data. They establish behavior for the new interfaces. They do not certify exact parity with another deployment.
+
+| Component | Implementation | Reproducible check |
 | --- | --- | --- |
-| Database and API | FastAPI, SQLAlchemy, asyncpg and Alembic. Establish a PostgreSQL schema for empty installations and split local configuration from optional providers. | Start from an empty volume, rerun migrations, restart and restore a backup. A migration failure prevents readiness. |
-| Identity and tenancy | Replace fixed identity configuration with local sessions, single-use admin setup and optional OIDC and SCIM. Share team and department policy across clients. | Race two setup attempts, revoke a user, check cross-team denial and confirm audit records. |
-| Storage and packaging | Move cloud SDK calls behind a local volume or S3 adapter. Generate registry and downloadable packages from the same immutable manifest. | Reject unsafe paths, test partial writes and compare package contents across clients. |
-| Jobs and scanning | Keep the PostgreSQL queue and bound worker retries. Verify the local scanner service contract separately from the SkillSpector repository scanner dependency. | Exercise unavailable scanners, incomplete coverage, unsafe findings, retries and stale versions. |
-| Evaluation and approvals | Replace the fixed AI gateway with operator-selected local or remote models. Keep submitted cases as data. | Without an evaluator, show the reason and leave submissions pending. Require approval, a safe covering scan and a nonempty passing run for the same version. |
-| Portal | Retain React, TypeScript, Vite, React Query and routing. Apply Graphite tokens and original artwork to discovery, submission, playground, reviews and administration. | Run Vitest, lint and production build. Check keyboard navigation, narrow screens, permission failures and empty states. |
-| CLI and MCP | Repackage the Typer, Rich and HTTPX client as `skill-share`. Configure the MCP server and OAuth clients from the installation origin. | Exercise browser login, install, sync, token expiry and audience and scope rejection. |
-| Community and integrations | Preserve URL validation and review requirements. Make GitHub sync and Slack delivery opt-in. | Block unsafe imports and verify disabled services make no requests. Retry delivery without duplicate publication. |
-| CI and deployment | Regenerate dependency locks. Replace private runners, credentials and deployment targets with isolated CI, Compose and optional Terraform examples. | Run bounded Python and portal tests, PostgreSQL checks, dependency audits and a clean container smoke test without private network access. |
+| Database and API | FastAPI, asyncpg, Alembic, PostgreSQL 16 and persistent installation identity | `tests/runtime_smoke.py` and `tests/recovery_smoke.py` exercise restart, database failure, restore and unknown revision refusal. |
+| Accounts | Single-use administrator setup, local sign-in, teams, departments, audit and revocable device grants | `tests/identity_smoke.py` covers setup races, permissions, session expiry rules and revocation. |
+| Optional identity | Explicit OIDC account links and SCIM Users | `tests/federation_smoke.py` uses a synthetic issuer. Review the supported subset in [federation](federation.md). |
+| Storage and infrastructure | Local volume or S3, PostgreSQL over TLS and optional Terraform examples | `tests/deployment_smoke.py` uses a disposable TLS database and simulated S3. See [deployment](../deployment/README.md). |
+| Publishing | Immutable text packages, worker leases, scans, model checks, version decisions and retries | `tests/marketplace_smoke.py` checks unavailable and simulated model behavior, access restrictions, failed writes, stale submissions and damaged packages. |
+| Portal | React, TypeScript and Vite with the Graphite theme | Portal unit tests, lint, production build and `tests/browser_smoke.py` cover first use through installation and mobile sign-out. |
+| Clients | Python CLI, npm registry and scoped MCP tools | `tests/distribution_files.py` and `tests/distribution_smoke.py` exercise subscriptions, device grants, archive handling and a real npm download. |
+| Imports and notifications | Public GitHub preview, AI drafting and review, GitHub pull requests and Slack | `tests/connectors_smoke.py` uses mocked outbound requests with real database transactions. |
 
-## Release constraints
+## Compatibility boundaries
 
-Apache 2.0 is the intended project license. No top-level license or notice was found in the reviewed snapshot. Document permission to redistribute the relevant code and tests before importing them for release. Preserve required attribution and replace any material without clearance. Check direct and transitive dependencies against regenerated locks, including the Git-pinned scanner, frontend assets and container images. Track provenance and notices separately from the private inventory. Do not ship model weights or old package archives.
+- This is a new installation. There is no automatic migration of users, sessions, installed packages, audit history or tenant data.
+- Packages contain bounded UTF-8 text. The scanner inspects every file with a limited set of static rules. It does not run untrusted code, ingest arbitrary repository archives or replace a full security audit.
+- The community workflow accepts local text and optionally one file from a public GitHub repository. The server does not fetch arbitrary user-supplied URLs.
+- The CLI and MCP use explicit first-party device grants. They do not configure other applications, write credentials into discovery URLs or provide a general-purpose third-party OAuth broker. npm metadata advertises the current release.
+- Administrators review versions. Team and department membership controls visibility. The preview has no separate manager role or MCP tool for permanent deletion.
+- A successful automated run establishes integration behavior with test doubles. It does not verify a live model, an external organization, cloud permissions or third-party delivery.
 
-## Next milestone
+## Release boundary
 
-The Compose smoke test verifies a clean start, installation ID persistence across container recreation, and readiness during schema and database outages. Next, restore a backup into a fresh database and verify that a failed migration rolls back and prevents readiness. Then add single-use administrator setup, local storage and background workers. The first end-to-end publication test will use a synthetic skill, a local scanner and a configured local model.
+Apache 2.0 applies to the original Skill-Share work. Keep private inventory files and tenant material outside distributions. Do not import legacy code, branding, test data or operational artifacts without documented redistribution rights. Review attribution for all dependencies and container layers before distributing built images. No model weights are bundled. Confirm the reporting channel in [SECURITY.md](../SECURITY.md) before public launch.

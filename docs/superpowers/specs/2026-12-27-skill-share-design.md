@@ -1,6 +1,6 @@
 # Skill-Share open-source migration
 
-27 December 2026 · Design for review
+27 December 2026 · Approved design
 
 ## Product and boundary
 

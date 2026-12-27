@@ -57,7 +57,11 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 
 - [Accounts, teams and device approval](docs/identity.md)
 - [Skill API and package formats](docs/http.md)
+- [Publication and scanning](docs/marketplace.md)
 - [Local evaluation](docs/local-model.md)
+- [OIDC and SCIM](docs/federation.md)
+- [Community imports, GitHub and Slack](docs/connectors.md)
+- [External PostgreSQL, S3 and Terraform](deployment/README.md)
 - [Migration and verification](docs/migration.md)
 - [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md) and [community expectations](CODE_OF_CONDUCT.md)
 
