@@ -49,6 +49,7 @@ def journey(page, secret):
     page.locator('[name="name"]').fill("Meeting summary")
     page.locator('[name="slug"]').fill("meeting-summary")
     page.locator('[name="description"]').fill("Capture next steps and owners.")
+    page.get_by_label("Changelog").fill("Initial release")
     sample = (ROOT / "examples/meeting-summary/SKILL.md").read_text()
     page.get_by_label("SKILL.md content").fill(sample)
     page.get_by_label("Input", exact=True).fill("Mira will prepare the agenda by Thursday.")
@@ -59,6 +60,7 @@ def journey(page, secret):
     # Return to the local default for the single-user onboarding journey.
     compose(*FIXTURE, "up", "--wait", "--wait-timeout", "60", "api", timeout=90)
     button("Refresh").click()
+    page.get_by_label("Review feedback").fill("Checked examples")
     button("Approve").click()
     deadline = time.monotonic() + 25
     page.get_by_text("approved", exact=True).first.wait_for()
@@ -74,6 +76,34 @@ def journey(page, secret):
         assert archive.read("SKILL.md").decode() == sample
     button("Add to My installs").click()
     button("Remove from installs").wait_for()
+    page.get_by_text("Checked examples", exact=True).wait_for()
+    page.get_by_text("Initial release", exact=True).wait_for()
+    page.get_by_role("link", name="New version").click()
+    page.locator('[name="version"]').fill("1.1.0")
+    page.locator('[name="name"]').fill("Changed name")
+    page.get_by_label("SKILL.md content").fill("Changed instructions")
+    button("Submit for review").click()
+    page.get_by_label("Compare with").select_option(label="v1.0.0")
+    page.locator("details").filter(has_text="SKILL.md").locator("summary").click()
+    comparison = page.locator("details").filter(has_text="SKILL.md")
+    assert sample in comparison.text_content()
+    assert "Changed instructions" in comparison.inner_text()
+    page.get_by_label("Version history").select_option(label="v1.0.0 · released")
+    page.get_by_role("link", name="Restore as new version").click()
+    version = page.locator('[name="version"]')
+    version.wait_for()
+    assert not version.input_value()
+    assert page.locator('[name="name"]').input_value() == "Meeting summary"
+    assert page.get_by_label("SKILL.md content").input_value() == sample
+    assert page.get_by_placeholder("One per line").input_value() == "Mira\nThursday"
+    version.fill("1.1.0")
+    button("Submit for review").click()
+    page.get_by_text("Choose a new version number.", exact=True).wait_for()
+    version.fill("1.2.0")
+    button("Submit for review").click()
+    button("Approve").wait_for()
+    assert page.get_by_label("Version history").locator("option:checked").inner_text() == "v1.2.0 · pending"
+    page.get_by_text("v1.0.0", exact=True).first.wait_for()
     page.locator('nav a[href="#installs"]').click()
     page.get_by_text("Meeting summary", exact=True).wait_for()
     layout()

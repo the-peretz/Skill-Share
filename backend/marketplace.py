@@ -63,6 +63,7 @@ class Submission(Package):
     version: str = Field(pattern=r"^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$")
     name: identity.Name
     description: Text
+    changelog: Text | None = None
     team_id: UUID | None = None
     department_id: UUID | None = None
     cases: list[Case] = Field(min_length=1, max_length=8)
@@ -76,6 +77,7 @@ class Submission(Package):
 
 class Review(identity.Input):
     decision: Literal["approved", "rejected"]
+    feedback: Text | None = None
 
 
 class Prompt(identity.Input):
@@ -113,8 +115,11 @@ def approval_block(row, user):
     return None
 
 
-def version_info(row, user):
+def version_info(row, user, *, show_feedback=False):
     result = {key: row[key] for key in ("version", "scan", "evaluation", "decision", "status", "reason", "case_results")}
+    result.update(name=row["name"], description=row["description"], changelog=row["changelog"])
+    if show_feedback and row["feedback"]:
+        result["feedback"] = row["feedback"]
     if independent and row["status"] == "pending" and row["decision"] == "approved":
         if not row["submitted_by"] or not row["approved_by"] or row["submitted_by"] == row["approved_by"]:
             result["decision"] = "pending"
@@ -129,7 +134,7 @@ async def catalog(user, released_only=False, slug=None):
             SELECT s.slug, s.owner_id::text, s.team_id::text, s.department_id::text,
                    (SELECT count(*) FROM installs i WHERE i.slug=s.slug) AS install_count,
                    v.id, v.version, v.name, v.description, v.scan, v.evaluation, v.reason, v.case_results,
-                   v.decision, v.status, v.created_at, v.submitted_by, v.approved_by
+                   v.decision, v.status, v.created_at, v.submitted_by, v.approved_by, v.changelog, v.feedback
             FROM skills s JOIN skill_versions v ON v.slug=s.slug
             WHERE (:admin OR (
                 (s.team_id IS NULL OR EXISTS (SELECT 1 FROM user_teams t
@@ -143,9 +148,13 @@ async def catalog(user, released_only=False, slug=None):
                            managed=user["managed_team_ids"], managed_department=user["managed_department_id"],
                            drafts=not released_only, slug=slug)
     skills = {}
-    for row in rows.mappings():
+    for record in rows:
+        row = record._mapping
         key = row["slug"]
-        version = version_info(row, user)
+        # Draft visibility already requires ownership or review authority. A
+        # release can be read by anyone in scope, including device clients.
+        show_feedback = not released_only and (row["status"] != "released" or can_review(user, record))
+        version = version_info(row, user, show_feedback=show_feedback)
         if key not in skills:
             skills[key] = {field: row[field] for field in (
                 "slug", "owner_id", "team_id", "department_id", "name", "description", "install_count")}
@@ -262,11 +271,12 @@ async def submit(body: Submission, user=Depends(identity.current_user)):
             if (skill.team_id, skill.department_id) != (body.team_id, body.department_id):
                 raise HTTPException(409, "Scope is fixed for this skill")
             result = await query(conn, """
-                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, submitted_by)
+                INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, submitted_by, changelog)
                 VALUES (:id, :slug, :version, :name, :description, CAST(:manifest AS jsonb),
-                        CAST(:cases AS jsonb), :actor) RETURNING *
+                        CAST(:cases AS jsonb), :actor, :changelog) RETURNING *
             """, id=vid, actor=user["id"], slug=body.slug, version=body.version, name=body.name,
-                                 description=body.description, manifest=json.dumps(storage.manifest(body.files)),
+                                 description=body.description, changelog=body.changelog,
+                                 manifest=json.dumps(storage.manifest(body.files)),
                                  cases=json.dumps([case.model_dump() for case in body.cases]))
             await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
             await audit(conn, user["id"], "skill.submit", str(vid))
@@ -326,12 +336,13 @@ async def review(slug: str, vid: UUID, body: Review, user=Depends(identity.curre
             raise HTTPException(403, reason)
         approver = user["id"] if independent and body.decision == "approved" else None
         await query(conn, """
-            UPDATE skill_versions SET decision=:decision, approved_by=:actor, status=:status WHERE id=:id
-        """, id=vid, actor=approver, decision=body.decision,
+            UPDATE skill_versions SET decision=:decision, approved_by=:actor, status=:status,
+                feedback=:feedback WHERE id=:id
+        """, id=vid, actor=approver, decision=body.decision, feedback=body.feedback,
                            status="rejected" if body.decision == "rejected" else "pending")
         await audit(conn, user["id"], "skill." + body.decision, str(vid))
         await activate(conn, slug, vid)
-        return version_info(await latest(conn, slug), user)
+        return version_info(await latest(conn, slug), user, show_feedback=True)
 
 
 @router.post("/skills/{slug}/versions/{vid}/retry")
@@ -346,7 +357,7 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
         """, id=vid)
         await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
         await audit(conn, user["id"], "skill.retry", str(vid))
-        return version_info(await latest(conn, slug), user)
+        return version_info(await latest(conn, slug), user, show_feedback=True)
 
 
 @router.get("/capabilities")

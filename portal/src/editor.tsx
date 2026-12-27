@@ -6,7 +6,7 @@ import {
   readTextFile,
   readFolder,
   replaceCommunityFile,
-  type Skill,
+  type Detail,
   type Inspection,
   type Workspace,
 } from "./model";
@@ -69,7 +69,7 @@ function ScanPreview({
   );
 }
 
-type Draft = { s: Skill; v: Inspection };
+type Draft = { s: Detail; v: Inspection };
 export function Editor({
   w,
   base,
@@ -119,10 +119,11 @@ export function Editor({
   async function submit(data: FormData) {
     if (blocked) return;
     const fields = Object.fromEntries(data);
-    if (base && fields.version === base.v.version)
+    if (base?.s.versions.some((v) => v.version === fields.version))
       throw Error("Choose a new version number.");
     await w.request("/skills", {
       ...fields,
+      changelog: String(fields.changelog).trim() || null,
       team_id: base ? base.s.team_id : fields.team_id || null,
       department_id: base ? base.s.department_id : fields.department_id || null,
       ...buildPackage(files, cases),
@@ -138,7 +139,9 @@ export function Editor({
         description={
           community
             ? "Choose a SKILL.md you have permission to share. Inspect the text before submitting it for review."
-            : "Each submission creates an immutable version for review."
+            : base
+              ? `Starting from v${base.v.version}. Enter an unused version number for fresh checks and review.`
+              : "Each submission creates an immutable version for review."
         }
       />
       <form
@@ -197,7 +200,7 @@ export function Editor({
               required
               name="name"
               maxLength={100}
-              defaultValue={base?.s.name}
+              defaultValue={base?.v.name}
               placeholder="Meeting summary"
             />
           </label>
@@ -221,7 +224,7 @@ export function Editor({
                 name="version"
                 pattern="[0-9]+\.[0-9]+\.[0-9]+"
                 defaultValue={base ? "" : "1.0.0"}
-                placeholder={base ? "Current " + base.v.version : ""}
+                placeholder={base ? "Current " + base.s.latest.version : ""}
               />
             </label>
           </div>
@@ -231,9 +234,24 @@ export function Editor({
               required
               name="description"
               maxLength={4096}
-              defaultValue={base?.s.description}
+              defaultValue={base?.v.description}
               rows={3}
             />
+          </label>
+          <label>
+            Changelog (optional)
+            <textarea
+              name="changelog"
+              rows={2}
+              maxLength={4096}
+              defaultValue={
+                base && base.s.latest.id !== base.v.id
+                  ? "Restore v" + base.v.version
+                  : ""
+              }
+              placeholder="What changed in this version?"
+            />
+            <span>Visible to everyone who can read this version.</span>
           </label>
           <div className="pair">
             <label>

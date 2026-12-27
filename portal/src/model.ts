@@ -28,6 +28,10 @@ export interface Version {
   created_at: string;
 }
 export interface Inspection extends Version {
+  name: string;
+  description: string;
+  changelog: string | null;
+  feedback?: string;
   files: Record<string, string>;
   cases: { input: string; contains: string[] }[];
 }
@@ -230,4 +234,23 @@ export async function readFolder(selected: File[]) {
   if (main < 0 || !files[main].content.trim())
     throw Error("Choose a folder with a nonempty SKILL.md at its root.");
   return [...files.splice(main, 1), ...files];
+}
+
+export function fileChanges(
+  from: Inspection["files"],
+  to: Inspection["files"],
+) {
+  const paths = new Set([...Object.keys(from), ...Object.keys(to)]);
+  return [...paths].sort().flatMap((path) => {
+    const before = Object.hasOwn(from, path) ? from[path] : undefined;
+    const after = Object.hasOwn(to, path) ? to[path] : undefined;
+    if (before === after) return [];
+    const status =
+      before === undefined
+        ? "Added"
+        : after === undefined
+          ? "Removed"
+          : "Modified";
+    return [{ path, before, after, status }];
+  });
 }

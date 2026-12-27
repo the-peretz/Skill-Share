@@ -196,3 +196,18 @@ test("loads every selected file or rejects the entire folder", async () => {
   ])
     await assert.rejects(readFolder(files));
 });
+
+test("compare changed content including empty files and prototype names", async () => {
+  const { fileChanges } = await import("../src/model.ts");
+  assert.deepEqual(
+    fileChanges(
+      { same: "keep", constructor: "", "SKILL.md": "one" },
+      { same: "keep", added: "", "SKILL.md": "two" },
+    ),
+    [
+      { path: "SKILL.md", before: "one", after: "two", status: "Modified" },
+      { path: "added", before: undefined, after: "", status: "Added" },
+      { path: "constructor", before: "", after: undefined, status: "Removed" },
+    ],
+  );
+});

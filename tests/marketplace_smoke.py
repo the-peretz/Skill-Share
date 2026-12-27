@@ -37,7 +37,8 @@ def managers(call, admin, owner, body, first):
     call(path, manager, {"is_admin": True}, 403, method="PATCH")
     approve = {"decision": "approved"}
     assert call(first, manager)["files"] == body["files"]
-    assert call(first + "/review", manager, approve)["status"] == "pending"
+    assert call(first + "/review", manager, dict(approve, feedback="Ready after checks"))["status"] == "pending"
+    assert call(first, owner)["feedback"] == "Ready after checks"
     call(first + "/retry", manager, {})
     update = dict(body, version="1.1.0")
     for audience, scopes in (("cli", []), ("mcp", ["author"])):
@@ -156,7 +157,9 @@ def exercise():
     call("skills", owner, body, 503)
     compose("exec", "-T", "api", "chmod", "700", "/packages")
     assert sql("SELECT count(*) FROM skills") == "0"
-    first = submit("1.0.0")
+    call("skills", owner, dict(body, changelog="x" * 4097), 422)
+    first = submit("1.0.0", changelog="Initial release")
+    call(first + "/review", admin, {"decision": "approved", "feedback": "x" * 4097}, 422)
     device = call("device", body={"audience": "cli"})
     call("device/approve", admin, dict(audience="cli", user_code=device["user_code"]))
     cli = call("device/token", body=dict(audience="cli", device_code=device["device_code"]))["token"]
@@ -233,6 +236,11 @@ def exercise():
     call(first + "/retry", owner, {})
     wait(first, status="released", case_results=[True, True])
     assert call(first, reader)["files"] == files
+    assert call(first, admin)["feedback"] == "Ready after checks"
+    for consumer in (owner, reader, cli):
+        assert call(first, consumer)["changelog"] == "Initial release"
+        assert "Ready after checks" not in json.dumps(call(slug, consumer))
+        assert "feedback" not in call(first, consumer)
     assert call(first, cli)["files"] == files
     call("skills", reader, dict(body, version="1.0.1"), 403)
     for outsider in outsiders:
@@ -254,7 +262,10 @@ def exercise():
     call(latest + "/review", admin, approve)
     wait(latest, evaluation="failed", status="pending", case_results=[False])
     rejected = submit("1.0.4")
-    call(rejected + "/review", admin, {"decision": "rejected"})
+    call(rejected + "/review", admin, {"decision": "rejected", "feedback": "Add a case"})
+    assert call(rejected, owner)["feedback"] == "Add a case"
+    assert call(first, owner)["name"] == body["name"]
+    call(rejected, reader, status=404)
     wait(rejected, status="rejected")
     assert call(slug, reader)["latest"]["version"] == "1.0.0"
     assert len(call(slug, owner)["versions"]) == 5

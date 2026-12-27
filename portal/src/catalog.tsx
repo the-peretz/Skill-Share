@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   filterSkills,
+  fileChanges,
   canReview,
   type Workspace,
   type Skill,
@@ -228,10 +229,12 @@ export function SkillPage({
   w,
   slug,
   edit,
+  source,
 }: {
   w: Workspace;
   slug: string;
   edit: boolean;
+  source?: string;
 }) {
   const path = "/skills/" + slug;
   return (
@@ -239,10 +242,14 @@ export function SkillPage({
       {(s) =>
         edit && !canReview(w.user, s) && s.owner_id !== w.user.id ? (
           <p role="alert">Owner, manager or administrator access required.</p>
+        ) : edit && source && !s.versions.some((v) => v.id === source) ? (
+          <p role="alert">Version unavailable.</p>
         ) : edit ? (
           <Resource
             load={() =>
-              w.request<Inspection>(path + "/versions/" + s.latest.id)
+              w.request<Inspection>(
+                path + "/versions/" + (source || s.latest.id),
+              )
             }
           >
             {(v) => <Editor w={w} base={{ s, v }} />}
@@ -379,7 +386,9 @@ function Details({ w, s }: { w: Workspace; s: Detail }) {
     </>
   );
 }
-function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
+function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
+  const [compare, setCompare] = useState("");
+  const [note, setNote] = useState("");
   const [file, select] = useState("SKILL.md");
   const { busy, feedback, run } = useAction();
   const current = s.latest.id === v.id && v.status === "pending";
@@ -391,7 +400,7 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
           "/versions/" +
           v.id +
           (decision ? "/review" : "/retry"),
-        decision ? { decision } : {},
+        decision ? { decision, feedback: note.trim() || null } : {},
       );
       w.refresh();
     });
@@ -402,6 +411,60 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         <Badge value={v.status} />
         <code>{new Date(v.created_at).toLocaleString()}</code>
       </div>
+      {v.id !== s.latest.id && (
+        <div>
+          <h3>{v.name}</h3>
+          <p>{v.description}</p>
+        </div>
+      )}
+      {v.changelog && (
+        <div>
+          <h3>Changelog</h3>
+          <pre>{v.changelog}</pre>
+        </div>
+      )}
+      {v.feedback && (
+        <div>
+          <h3>Review feedback</h3>
+          <pre>{v.feedback}</pre>
+        </div>
+      )}
+      {s.versions.length > 1 && (
+        <div className="between">
+          <label>
+            Compare with
+            <select
+              value={compare}
+              onChange={(e) => setCompare(e.target.value)}
+            >
+              <option value="">Choose a version</option>
+              {s.versions
+                .filter((other) => other.id !== v.id)
+                .map((other) => (
+                  <option key={other.id} value={other.id}>
+                    v{other.version}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {v.id !== s.latest.id &&
+            (canReview(w.user, s) || s.owner_id === w.user.id) && (
+              <a className="button" href={"#edit/" + s.slug + "/" + v.id}>
+                Restore as new version
+              </a>
+            )}
+        </div>
+      )}
+      {compare && (
+        <Resource
+          key={compare}
+          load={() =>
+            w.request<Inspection>("/skills/" + s.slug + "/versions/" + compare)
+          }
+        >
+          {(before) => <Comparison before={before} after={v} />}
+        </Resource>
+      )}
       <div className="checks">
         {[
           ["Scan", v.scan],
@@ -464,6 +527,18 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
           </code>
         </div>
       ))}
+      {current && canReview(w.user, s) && (
+        <label>
+          Review feedback (optional)
+          <textarea
+            value={note}
+            rows={3}
+            maxLength={4096}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span>Visible to reviewers and, before release, the owner.</span>
+        </label>
+      )}
       {current && (
         <div className="row">
           {canReview(w.user, s) && (
@@ -495,5 +570,66 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
       )}
       {feedback}
     </>
+  );
+}
+
+function Comparison({
+  before,
+  after,
+}: {
+  before: Inspection;
+  after: Inspection;
+}) {
+  const changes = fileChanges(before.files, after.files);
+  const fields = [
+    { path: "Name", before: before.name, after: after.name },
+    {
+      path: "Description",
+      before: before.description,
+      after: after.description,
+    },
+    {
+      path: "Evaluation cases",
+      before: JSON.stringify(before.cases, null, 2),
+      after: JSON.stringify(after.cases, null, 2),
+    },
+  ]
+    .filter((field) => field.before !== field.after)
+    .map((field) => ({ ...field, status: "Modified" }));
+  return (
+    <div className="inset stack">
+      <h3>
+        Changes from v{before.version} to v{after.version}
+      </h3>
+      {!changes.length && !fields.length && (
+        <p>No changes to files, skill details or evaluation cases.</p>
+      )}
+      {[...fields, ...changes].map(
+        ({ path, before: oldContent, after: newContent, status }, i) => (
+          <details key={i}>
+            <summary>
+              {status} · {path}
+            </summary>
+            <div className="pair">
+              {[
+                [before.version, oldContent],
+                [after.version, newContent],
+              ].map(([version, content]) => (
+                <div key={version}>
+                  <small>v{version}</small>
+                  {content === undefined ? (
+                    <p>Absent</p>
+                  ) : content === "" ? (
+                    <p>Empty file</p>
+                  ) : (
+                    <pre>{content}</pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        ),
+      )}
+    </div>
   );
 }

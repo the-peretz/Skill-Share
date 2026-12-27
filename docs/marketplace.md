@@ -8,6 +8,25 @@ that version. A newer submission supersedes pending versions, including approved
 ones whose checks are in flight. Recency follows submission order. The last
 release stays available while another submission is under review.
 
+## Review and restore a version
+
+Use **Version history** to inspect a version and read its changelog. Choose
+**Compare with** to see how the selected version differs from another visible
+version. Expand a change to read both sides. The comparison includes package
+files, the name, description and evaluation cases.
+
+Reviewers can include feedback when approving or rejecting the latest pending
+version. The owner can read it until release, including on rejected versions.
+Only reviewers retain access after release. Keep sensitive details out of the
+changelog, which everyone with access to that version can read.
+
+Owners, administrators and in-scope managers can select an earlier version
+and choose **Restore as new version**. The editor starts with that version's
+name, description, files and cases. Check the contents, enter an unused version
+number and submit. The current release stays available until the new submission
+passes checks and receives approval. Use **New version** to start from the
+latest submission.
+
 ## Independent approval
 
 Production Compose enables `REQUIRE_INDEPENDENT_APPROVAL=true`. Every version

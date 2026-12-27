@@ -184,7 +184,10 @@ function Portal(w: Workspace) {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const [route = "discover", slug] = hash.slice(1).split("/").filter(Boolean);
+  const [route = "discover", slug, source] = hash
+    .slice(1)
+    .split("/")
+    .filter(Boolean);
   const user = w.user;
   const allowed = management.filter(
     ([key]) => user.is_admin || (key === "review" && role(user) === "Manager"),
@@ -216,7 +219,14 @@ function Portal(w: Workspace) {
       case "skill":
       case "edit":
         if (slug && /^[a-z0-9-]+$/.test(slug)) {
-          return <SkillPage w={w} slug={slug} edit={route === "edit"} />;
+          return (
+            <SkillPage
+              w={w}
+              slug={slug}
+              edit={route === "edit"}
+              source={source}
+            />
+          );
         }
         break;
       case "submit":
