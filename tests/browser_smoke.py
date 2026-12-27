@@ -181,6 +181,19 @@ def journey(page, secret):
     button("Submit for review").click()
     page.get_by_text("You submitted this version.", exact=False).wait_for()
     assert not button("Approve").count()
+    # Restarting an active worker can strand its validation lease for five minutes.
+    # Wait for both checks under the strict policy before switching review modes.
+    checks = page.locator(".checks")
+    deadline = time.monotonic() + 25
+    while True:
+        checks.wait_for()
+        if checks.get_by_text("passed", exact=True).count() == 2:
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Validation before restart failed: {checks.inner_text()}")
+        page.wait_for_timeout(500)
+        button("Refresh").click()
+    assert not button("Approve").count()
     # Return to the local default for the single-user onboarding journey.
     compose(*FIXTURE, "up", "--wait", "--wait-timeout", "60", "api", timeout=90)
     button("Refresh").click()
