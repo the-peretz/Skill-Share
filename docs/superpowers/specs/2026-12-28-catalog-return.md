@@ -1,0 +1,2 @@
+# Returning to a catalog
+A signed-in user can open a card and return to their filtered Discover, My installs or Review queue via browser Back or the detail link. Keep search, team, status and sort separate per list during navigation and portal Refresh. Provide a visible reset when filters or sort differ from defaults. Keep search data in memory only, clear on logout and preserve existing permissions. A plain detail URL returns to Discover. No backend changes.
