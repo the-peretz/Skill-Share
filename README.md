@@ -17,6 +17,14 @@ Open [Skill-Share on localhost](http://127.0.0.1:3000). Paste the one-time token
 
 The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or `API_PORT` before starting if either is occupied. The web server proxies the API on the same origin. The catalog starts empty. The screenshot shows synthetic data from a disposable installation.
 
+## Connect your LLM gateway
+
+Open **Manage → LLM gateway** as an administrator. Enter the OpenAI-compatible base URL including the version prefix, model ID and optional API key. Select **Test connection**, then **Save gateway**. Each action sends a short synthetic prompt. The new gateway applies to evaluations, Playground and AI assistance without a rebuild.
+
+![LLM gateway settings with a synthetic test connection](docs/images/gateway.png)
+
+You can skip this step to browse, submit and review. Publication waits for a passing evaluation. Public HTTPS gateways work from the form. Operators can allow specific private gateway addresses or lock the settings through the environment. See the [gateway guide](docs/local-model.md) before connecting a service to workspace content.
+
 ## Publish your first skill
 
 1. In **Administration**, create a team and add an account if you want to try restricted visibility.
@@ -62,6 +70,7 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 - [OIDC and SCIM](docs/federation.md)
 - [Community imports, GitHub and Slack](docs/connectors.md)
 - [External PostgreSQL, S3 and Terraform](deployment/README.md)
+- [Workflow parity audit](docs/parity.md)
 - [Migration inventory and compatibility boundaries](docs/migration.md)
 - [Local verification results and release boundaries](docs/preview.md)
 - [Running the verification suite](docs/verification.md)
