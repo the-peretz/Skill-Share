@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   publish:
-    if: github.ref == 'refs/tags/v0.3.1'
+    if: github.ref == 'refs/tags/pypi-v0.3.1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: pypi
@@ -15,16 +15,29 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Verify the released CLI against the tag
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Verify the original GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          wheel=skill_share-0.3.1-py3-none-any.whl
-          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "$wheel" -p SHA256SUMS
-          grep -F "  $wheel" SHA256SUMS | sha256sum --check --strict
-          gh api "repos/$GITHUB_REPOSITORY/contents/cli/skill_share.py?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > original.py
-          unzip -p "$wheel" skill_share.py | cmp original.py -
+          original=skill_share-0.3.1-py3-none-any.whl
+          gh release download v0.3.1 -p "$original"
+          echo "1f5e77c6dbc880bb6a7630b618d07a7bb7dc5480e90e115d2a6ddd6589fabb7b  $original" | sha256sum --check --strict
+          unzip -p "$original" skill_share.py | cmp cli/skill_share.py -
+      - name: Build and test the renamed distribution
+        run: |
+          set -euo pipefail
+          python -m pip install uv==0.13.6
+          python scripts/release.py
+          wheel=releases/0.3.1/skill_share_client-0.3.1-py3-none-any.whl
+          unzip -p skill_share-0.3.1-py3-none-any.whl '*.dist-info/entry_points.txt' > original.txt
+          unzip -p "$wheel" '*.dist-info/entry_points.txt' | cmp original.txt -
           mkdir dist
-          mv "$wheel" dist/
+          cp "$wheel" dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086

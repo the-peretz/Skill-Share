@@ -2,6 +2,8 @@
 
 Connect to your organization's [Skill-Share](https://github.com/the-peretz/Skill-Share) server to discover approved AI skills and sync their files. The CLI requires Python 3.10 or newer. The web portal and server are installed separately.
 
+Install with `pipx install skill-share-client` or run `python -m pip install skill-share-client` in a fresh virtual environment.
+
 ```sh
 skill-share login --origin https://skills.example.org
 skill-share search meeting

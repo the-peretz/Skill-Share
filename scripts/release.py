@@ -52,10 +52,10 @@ def build_wheel(work, staging):
     run("uv", "build", "--no-build-logs", "--no-config", "--wheel", "--python", sys.executable,
         "--no-create-gitignore", "--build-constraints", constraints, "--out-dir", work,
         staging, cwd=work)
-    wheel = work / f"skill_share-{VERSION}-py3-none-any.whl"
+    wheel = work / f"skill_share_client-{VERSION}-py3-none-any.whl"
     with ZipFile(wheel) as archive:
         for name in ("LICENSE", "NOTICE"):
-            if archive.read(f"skill_share-{VERSION}.dist-info/licenses/{name}") != (staging / name).read_bytes():
+            if archive.read(f"skill_share_client-{VERSION}.dist-info/licenses/{name}") != (staging / name).read_bytes():
                 raise ValueError(f"Incorrect wheel {name}")
         if archive.read("skill_share.py") != (staging / "skill_share.py").read_bytes() or archive.testzip():
             raise ValueError("Incorrect wheel contents")

@@ -1,11 +1,13 @@
 # Using released skills
 
+To install from source, replace `skill-share-client` with `./cli` in the pip command below. Use a fresh environment when switching from the original GitHub wheel because both distributions provide the same module and command.
+
 Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./cli
+python -m pip install skill-share-client
 skill-share --version
 skill-share login --origin http://127.0.0.1:3000
 skill-share status

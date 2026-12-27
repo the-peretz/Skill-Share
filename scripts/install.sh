@@ -9,7 +9,7 @@ prefix=${1:-"$HOME/.local/share/skill-share/$version"}
 python=${PYTHON:-python3}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-name="skill_share-$version-py3-none-any.whl"
+name="skill_share_client-$version-py3-none-any.whl"
 if [ "$#" = 2 ]; then
   cp "$2" "$tmp/$name"
 else

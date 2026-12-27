@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "skill-share"
+name = "skill-share-client"
 version = "0.3.1"
 description = "Install verified releases from a Skill-Share deployment"
 requires-python = ">=3.10"

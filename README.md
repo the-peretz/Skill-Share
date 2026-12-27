@@ -63,6 +63,8 @@ skill-share --version
 skill-share login --origin http://127.0.0.1:3000
 ```
 
+To install from [PyPI](https://pypi.org/project/skill-share-client/) instead, run `pipx install skill-share-client` with Python 3.10 or newer. The command is still `skill-share`. Use one installation method per environment.
+
 For a remote server, replace the local URL with your HTTPS portal origin.
 
 ## Connect your identity provider

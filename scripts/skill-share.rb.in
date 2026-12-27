@@ -1,7 +1,7 @@
 class SkillShare < Formula
   desc "Install verified skills from a Skill-Share deployment"
   homepage "https://github.com/the-peretz/Skill-Share"
-  url "https://github.com/the-peretz/Skill-Share/releases/download/v@VERSION@/skill_share-@VERSION@-py3-none-any.whl", using: :nounzip
+  url "https://github.com/the-peretz/Skill-Share/releases/download/v@VERSION@/skill_share_client-@VERSION@-py3-none-any.whl", using: :nounzip
   version "@VERSION@"
   sha256 "@SHA256@"
   license "Apache-2.0"

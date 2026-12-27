@@ -1,5 +1,7 @@
 # Releasing Skill-Share 0.3.1
 
+The original GitHub release at `v0.3.1` retains its `skill_share-0.3.1-py3-none-any.whl` and matching installers. The packaging revision at `pypi-v0.3.1` uses the PyPI distribution name `skill-share-client`. Keep each build with its own checksums and installers.
+
 ## Build locally
 
 Use a reviewed Git checkout on macOS or Linux, Python 3.12, Git, shasum and uv 0.13.6. The script reads the tracked tree at HEAD through Git archive. Commit all intended changes first. Local edits, untracked files, .migration, .superpowers and docs/superpowers stay out of the source ZIP.
@@ -22,7 +24,7 @@ UV_OFFLINE=1 python3.12 scripts/release.py &&
 The script checks the source ZIP against the Git file list and commit, checks both archives for corruption, compares the CLI module, LICENSE and NOTICE against their source bytes, then installs the wheel in a fresh temporary environment and runs `skill-share --version`. It writes five ignored files under `releases/0.3.1/` and leaves the earlier preview intact.
 
 - `Skill-Share-0.3.1-source.zip` contains the project under one directory.
-- `skill_share-0.3.1-py3-none-any.whl` installs with `python -m pip install --no-index ./skill_share-0.3.1-py3-none-any.whl` from the output directory.
+- `skill_share_client-0.3.1-py3-none-any.whl` installs with `python -m pip install --no-index ./skill_share_client-0.3.1-py3-none-any.whl` from the output directory.
 - `install.sh` and `skill-share.rb` pin the wheel checksum.
 - `SHA256SUMS` covers all four assets. Compare with a trusted release copy. The ZIP comment contains the source commit, visible with `unzip -z`.
 
@@ -47,6 +49,8 @@ Images are built sequentially before any push. Before pushing, the workflow refu
 
 ## Optional PyPI publication
 
-This is a separate manual action. Register a pending publisher in PyPI for project `skill-share`, owner `the-peretz`, repository `Skill-Share`, workflow `pypi.yml` and environment `pypi`. Protect the environment with a required owner review and restrict deployments to the reviewed tag. Verify name availability and account ownership before proceeding.
+This is a separate manual action. Register a pending publisher in PyPI for project `skill-share-client`, owner `the-peretz`, repository `Skill-Share`, workflow `pypi.yml` and environment `pypi`. Protect the environment with a required owner review and restrict deployments to the reviewed tag. Verify name availability and account ownership before proceeding.
 
-After verifying the release, dispatch `gh workflow run pypi.yml --ref v0.3.1` and approve the environment. The job compares the wheel to the release checksum and the tagged CLI source. It publishes only the wheel via OIDC. No long-lived PyPI token is required. Update the version guard and wheel name in this workflow for each future release.
+For this packaging revision, dispatch `gh workflow run pypi.yml --ref pypi-v0.3.1` and review the protected deployment. The job verifies the original GitHub wheel against the pinned SHA-256 digest, builds and tests the renamed wheel, then compares the module and console entry points. Only the new wheel goes to PyPI via OIDC. No long-lived PyPI token is required.
+
+For subsequent versions, publish the renamed GitHub wheel directly after checking its checksum and tagged source. Update the workflow, protected tag and environment policy before dispatch.
