@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import engine
 import identity
 import checks
+import connectors
 import marketplace
 import distribution
 import mcp_server
@@ -35,20 +36,23 @@ def migrate(connection):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     checks.configure()
+    connectors.configure()
     federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
         await connection.run_sync(migrate)
-    task = asyncio.create_task(worker.run())
+    tasks = [asyncio.create_task(work()) for work in (worker.run, connectors.run)]
     try:
         yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(identity.router)
+app.include_router(connectors.router)
 app.include_router(federation.router)
 app.include_router(scim.router)
 app.add_exception_handler(scim.SCIMError, scim.error_response)

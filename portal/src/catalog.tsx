@@ -1,3 +1,4 @@
+import { Assistance } from "./connectors";
 import { useState } from "react";
 import {
   ArrowLeft,
@@ -421,6 +422,7 @@ function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
         </select>
       </div>
       <pre>{v.files[file]}</pre>
+      <Assistance key={v.id} w={w} instructions={v.files["SKILL.md"]} />
       <h3>Evaluation cases</h3>
       {v.cases.map((c, i) => (
         <div className="inset" key={i}>

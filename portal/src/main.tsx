@@ -1,7 +1,9 @@
+import { Deliveries } from "./connectors";
 import { SingleSignOn } from "./federation";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Send,
   Compass,
   Download,
   FilePlus2,
@@ -162,6 +164,7 @@ const links: [string, string, LucideIcon][] = [
 const management: [string, string, LucideIcon][] = [
   ["review", "Review queue", ShieldCheck],
   ["admin", "Administration", Users],
+  ["deliveries", "Deliveries", Send],
   ["audit", "Audit log", ScrollText],
 ];
 function Portal(w: Workspace) {
@@ -217,6 +220,8 @@ function Portal(w: Workspace) {
         return <Account w={w} />;
       case "admin":
         return <Admin w={w} />;
+      case "deliveries":
+        return <Deliveries w={w} />;
       case "audit":
         return <Audit w={w} />;
     }

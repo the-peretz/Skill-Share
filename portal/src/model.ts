@@ -46,7 +46,12 @@ export interface Workspace {
   teams: Group[];
   departments: Group[];
   user: User;
-  capabilities: { evaluation: boolean; playground: boolean };
+  capabilities: {
+    evaluation: boolean;
+    playground: boolean;
+    github_import: boolean;
+    deliveries: string[];
+  };
   request: ReturnType<typeof api>;
   refresh: () => void;
   logout: () => void;

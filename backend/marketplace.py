@@ -12,6 +12,7 @@ from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy.exc import IntegrityError
 
 import checks
+import connectors
 from database import engine
 import identity
 from identity import audit, query
@@ -249,6 +250,8 @@ async def activate(conn, slug, vid):
         FROM evidence e WHERE v.id=e.id RETURNING v.status
     """, slug=slug, id=vid)).first()
     if row:
+        if row.status == "released":
+            await connectors.enqueue(conn, vid)
         action = "skill.release" if row.status == "released" else "skill.invalid_checks"
         await audit(conn, None, action, str(vid))
 
@@ -294,7 +297,8 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
 
 @router.get("/capabilities")
 async def capabilities(user=Depends(identity.current_user)):
-    return {"evaluation": checks.enabled, "playground": checks.enabled}
+    return {"evaluation": checks.enabled, "playground": checks.enabled,
+            "github_import": connectors.import_enabled, "deliveries": list(connectors.destinations)}
 
 
 @router.post("/playground")

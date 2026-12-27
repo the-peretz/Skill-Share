@@ -1,3 +1,4 @@
+import { GithubPreview, Assistance } from "./connectors";
 import { useState } from "react";
 import { ArrowRight, FileUp, Play, Plus, Trash2 } from "lucide-react";
 import {
@@ -39,6 +40,7 @@ export function Editor({
   );
   const { run, feedback, busy } = useAction();
   const upload = useAction();
+  const [github, setGithub] = useState(false);
   const [imported, setImported] = useState(false);
   const blocked = upload.busy || (community && !imported);
   function replaceInstructions(content: string | null) {
@@ -77,7 +79,7 @@ export function Editor({
         }
         description={
           community
-            ? "Choose a local SKILL.md you have permission to share. Inspect the text before submitting it for review."
+            ? "Choose a SKILL.md you have permission to share. Inspect the text before submitting it for review."
             : "Each submission creates an immutable version for review."
         }
       />
@@ -89,7 +91,26 @@ export function Editor({
           run(() => submit(data));
         }}
       >
-        {community && (
+        {community && w.capabilities.github_import && (
+          <label>
+            Import source
+            <select
+              value={github ? "github" : "local"}
+              disabled={upload.busy}
+              onChange={(e) => {
+                replaceInstructions(null);
+                setGithub(e.target.value === "github");
+              }}
+            >
+              <option value="local">Local file</option>
+              <option value="github">Public GitHub repository</option>
+            </select>
+          </label>
+        )}
+        {github && (
+          <GithubPreview w={w} upload={upload} replace={replaceInstructions} />
+        )}
+        {community && !github && (
           <label className="panel">
             <span className="row">
               <FileUp />
@@ -198,6 +219,7 @@ export function Editor({
             <h2>Package files</h2>
             <p>Up to 64 UTF-8 files, 256 KiB each and 1 MiB total.</p>
           </div>
+          {!community && <Assistance w={w} apply={replaceInstructions} />}
           {files.map((file, i) => {
             function change(changes: Partial<typeof file>) {
               setFiles(
@@ -331,6 +353,19 @@ export function Editor({
           </button>
         </section>
         {!w.capabilities.evaluation && <ModelNotice />}
+        {w.capabilities.deliveries.length > 0 && (
+          <p>
+            When both scopes are unrestricted, release also triggers{" "}
+            {w.capabilities.deliveries.includes("github")
+              ? "a GitHub pull request with all package files"
+              : ""}
+            {w.capabilities.deliveries.length === 2 ? " and " : ""}
+            {w.capabilities.deliveries.includes("slack")
+              ? "a Slack announcement with slug and version"
+              : ""}
+            .
+          </p>
+        )}
         <ModelDisclosure />
         {feedback}
         <button disabled={busy || blocked} className="primary">
