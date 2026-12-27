@@ -40,7 +40,7 @@ export function Device({ w }: Props) {
     <>
       <Title
         title="Authorize device"
-        description="Grant read-only access to released skills visible to your account."
+        description="This client can read your profile, memberships and released skills, and change My installs. These changes affect your next CLI sync."
       />
       {done ? (
         <section className="panel stack">

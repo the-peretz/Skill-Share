@@ -28,14 +28,14 @@ All paths below use the `/api` prefix. Send JSON request bodies. Setup and login
 
 A user has `id`, `email`, `name`, `is_admin` (default false), `active` (default true), `team_ids` (default empty list) and `department_id` (default null). UUIDs are strings. Set `department_id` to null to clear it. Passwords must contain 12–256 characters. Email addresses are lowercased. Administrators cannot disable or demote themselves. Account edits can reset passwords and revoke access even when the client no longer has its token.
 
-## Browser approval for read-only clients
+## Browser approval for CLI and MCP clients
 
-This is a first-party device exchange. The API provides the routes below. Clients supply their configured deployment origin and the portal supplies the approval UI.
+This is a first-party device exchange. Approving either client grants access to permitted releases and allows changes to your personal subscriptions. Those changes affect the next CLI sync. The API provides the routes below. Clients supply their configured deployment origin and the portal supplies the approval UI.
 
 1. Send `POST /device` with `{audience}`, either `cli` or `mcp`. Keep `device_code` private. Display `user_code` to the user. Both codes expire in 300 seconds.
 2. Direct the user to the same deployment in a browser. The signed-in user should check the audience and enter the displayed code only for a login they initiated. Require explicit confirmation before sending `POST /device/approve` with `{user_code, audience}` using the portal bearer.
 3. Send `POST /device/token` with `{device_code, audience}`. HTTP 428 means approval is pending. Space requests a few seconds apart and stop at expiry. A successful exchange returns `{token, user}` and consumes the code. HTTP 403 indicates an invalid or unavailable exchange.
 
-Use `Depends(identity.current_user)` for portal routes. CLI tokens are accepted only for GET requests to `/me`, `/skills`, `/registry` and the two latter subtrees. Keep those GET handlers read-only and enforce resource visibility for every client. Use `Depends(identity.mcp_user)` exclusively on read-only MCP endpoints. Both dependencies return the current user dictionary. Record mutations with `await identity.audit(conn, user_id, action, detail)` inside the same transaction. Keep secrets out of event details.
+Use `Depends(identity.current_user)` for portal routes. CLI tokens permit reading identity, releases and registry metadata. They may also list, add or remove personal installs and log out. Keep those GET handlers read-only and enforce resource visibility for every client. Use `Depends(identity.mcp_user)` on MCP endpoints. Both dependencies return the current user dictionary. Record mutations with `await identity.audit(conn, user_id, action, detail)` inside the same transaction. Keep secrets out of event details.
 
 Run `python3 tests/identity_smoke.py` to exercise an isolated Compose installation with PostgreSQL.
