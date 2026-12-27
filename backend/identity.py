@@ -265,21 +265,31 @@ async def events(actor=Depends(admin)):
 
 
 @router.post("/users")
-async def create_user(body: NewUser, actor=Depends(admin)):
-    return await save_user(actor, None, body.model_dump())
+async def create_user(body: NewUser, actor=Depends(admin), session=Depends(authenticated)):
+    return await save_user(actor, session[2], None, body.model_dump())
 
 
 @router.patch("/users/{uid}")
-async def edit_user(uid: UUID, body: Changes, actor=Depends(admin)):
+async def edit_user(uid: UUID, body: Changes, actor=Depends(admin), session=Depends(authenticated)):
     fields = body.model_dump(exclude_unset=True)
     if not fields or any(v is None and k != "department_id" for k, v in fields.items()):
         raise HTTPException(422, "Invalid account changes")
     if str(uid) == actor["id"] and (fields.get("active") is False or fields.get("is_admin") is False):
         raise HTTPException(409, "Cannot remove your own administrator access")
-    return await save_user(actor, uid, fields)
+    return await save_user(actor, session[2], uid, fields)
 
 
-async def save_user(actor, uid, fields):
+async def lock_portal_session(conn, uid, token_digest):
+    valid = await query(conn, """
+        SELECT digest FROM sessions
+        WHERE digest = :digest AND user_id = :uid AND audience = 'portal'
+          AND expires > clock_timestamp() FOR UPDATE
+    """, digest=token_digest, uid=uid)
+    if not valid.first():
+        raise HTTPException(401, "Session unavailable")
+
+
+async def save_user(actor, token_digest, uid, fields):
     teams = fields.pop("team_ids", None)
     if "password" in fields:
         fields["password_hash"] = await password_operation(hasher.hash, fields.pop("password"))
@@ -287,9 +297,10 @@ async def save_user(actor, uid, fields):
         async with engine.begin() as conn:
             # Serialize account administration and recheck privileges under the lock.
             await query(conn, "SELECT id FROM installation FOR UPDATE")
-            if not (await query(conn, "SELECT id FROM users WHERE id = :uid AND active AND is_admin",
+            if not (await query(conn, "SELECT id FROM users WHERE id = :uid AND active AND is_admin FOR UPDATE",
                                 uid=actor["id"])).first():
                 raise HTTPException(403, "Administrator required")
+            await lock_portal_session(conn, actor["id"], token_digest)
             # Column names come exclusively from the declared Pydantic fields.
             if uid is None:
                 action = "user.create"
@@ -364,13 +375,7 @@ async def approve(body: Approval, session=Depends(authenticated)):
         # Account edits lock the user before revoking sessions and devices.
         # Read the session after acquiring that lock, with a fresh snapshot.
         await query(conn, "SELECT id FROM users WHERE id = :uid FOR UPDATE", uid=user["id"])
-        valid = await query(conn, """
-            SELECT digest FROM sessions
-            WHERE digest = :digest AND user_id = :uid AND audience = 'portal'
-              AND expires > clock_timestamp() FOR UPDATE
-        """, digest=token_digest, uid=user["id"])
-        if not valid.first():
-            raise HTTPException(401, "Session unavailable")
+        await lock_portal_session(conn, user["id"], token_digest)
         result = await query(conn, """
             UPDATE devices SET user_id = :uid
             WHERE code_digest = :code AND audience = :audience

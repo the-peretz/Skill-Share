@@ -65,7 +65,9 @@ def exercise(origin):
     race = Path(__file__).with_name("approval_race.py").read_text()
     subprocess.run(["docker", "compose", "-p", PROJECT, "exec", "-T", "api", "python", "-c", race],
                    cwd=Path(__file__).resolve().parents[1], timeout=15, check=True, text=True,
-                   input=json.dumps([owner, member, pending["user_code"]]))
+                   input=json.dumps([admin, member, pending["user_code"]]))
+    credentials["password"] = "new owner password"
+    admin = call("login", credentials)["token"]
     account["password"] = "changed password"
     member = call("login", account)["token"]
     call(f"users/{user['id']}", {"active": False}, admin, method="PATCH")
