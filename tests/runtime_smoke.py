@@ -1,0 +1,98 @@
+"""Exercise a disposable installation using Docker Compose and the standard library."""
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import time
+from urllib.error import HTTPError
+from urllib.request import build_opener, ProxyHandler
+from uuid import UUID, uuid4
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STACK = ROOT / "docker-compose.yml"
+PROJECT = f"skillshare-test-{uuid4().hex}"
+HTTP = build_opener(ProxyHandler({}))
+
+
+def compose(*args, timeout=30):
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(STACK), "-p", PROJECT, *args],
+        cwd=ROOT, env={**os.environ, "API_PORT": "0"},
+        text=True, stdout=subprocess.PIPE, check=True, timeout=timeout,
+    )
+    return result.stdout.strip()
+
+
+def sql(statement):
+    return compose("exec", "-T", "db", "psql", "-U", "postgres", "-d", "skillshare",
+                   "-At", "-v", "ON_ERROR_STOP=1", "-c", statement)
+
+
+def probe(origin, endpoint, status, body):
+    try:
+        response = HTTP.open(f"http://{origin}/health/{endpoint}", timeout=4)
+    except HTTPError as error:
+        response = error
+    with response:
+        actual = response.status, json.load(response)
+        if actual != (status, body):
+            raise AssertionError(f"{endpoint} returned {actual}")
+
+
+def check_ready():
+    origin = compose("port", "api", "8000")
+    if not origin.startswith("127.0.0.1:"):
+        raise AssertionError(f"Unexpected bind address {origin}")
+    probe(origin, "live", 200, {"status": "live"})
+    probe(origin, "ready", 200, {"status": "ready"})
+    return origin
+
+
+def shutdown(*_):
+    raise SystemExit(1)
+
+
+def main():
+    if not STACK.is_file():
+        raise AssertionError("Missing Compose installation")
+    signal.signal(signal.SIGTERM, shutdown)
+    print(f"Testing {PROJECT}", flush=True)
+    try:
+        compose("up", "--build", "--wait", "--wait-timeout", "60", timeout=300)
+        check_ready()
+        query = "SELECT id FROM installation"
+        installation = UUID(sql(query))
+        compose("down")
+        compose("up", "--wait", "--wait-timeout", "60", timeout=90)
+        origin = check_ready()
+        if UUID(sql(query)) != installation:
+            raise AssertionError("Installation ID changed after restart")
+        sql("ALTER TABLE installation RENAME TO missing")
+        probe(origin, "ready", 503, {"detail": "unavailable"})
+        sql("ALTER TABLE missing RENAME TO installation")
+        compose("stop", "db")
+        probe(origin, "live", 200, {"status": "live"})
+        probe(origin, "ready", 503, {"detail": "unavailable"})
+        compose("start", "db")
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                check_ready()
+                break
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(1)
+    except Exception:
+        print(compose("logs", "--tail", "40"))
+        raise
+    finally:
+        compose("down", "--volumes", "--rmi", "local", timeout=60)
+    print("Runtime smoke test passed")
+
+
+if __name__ == "__main__":
+    main()
