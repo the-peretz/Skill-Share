@@ -1,0 +1,94 @@
+name: Publish Skill-Share
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: Full reviewed main commit SHA for v0.1.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-v0.1.0
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Require the reviewed tag and current main
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-release.sh
+
+  checks:
+    needs: gate
+    uses: ./.github/workflows/verify.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      packages: write
+    env:
+      APPROVED_COMMIT: ${{ inputs.approved_commit }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b97f752591c13916ff47712d4879ea7f2 # v6
+        with:
+          python-version: "3.12"
+      - name: Build and install the CLI and verify the source archive
+        run: |
+          python -m pip install uv==0.13.6
+          python scripts/release.py
+      - name: Build all three images
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for component in backend web postgres; do
+            case "$component" in
+              backend) context=backend ;;
+              web) context=portal ;;
+              postgres) context=deployment/postgres ;;
+            esac
+            docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$APPROVED_COMMIT" \
+              --tag "$base-$component:0.1.0" "$context"
+          done
+      - name: Recheck the remote refs, publish images and attach verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/check-release.sh
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "v0.1.0" <<< "$tags"; then
+            echo "Release already exists" >&2
+            exit 1
+          fi
+          bash scripts/check-images.sh
+          cd releases/0.1.0
+          sha256sum --check SHA256SUMS
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          echo "Source commit $APPROVED_COMMIT" > "$RUNNER_TEMP/notes"
+          for component in backend web postgres; do
+            image="$base-$component:0.1.0"
+            docker push "$image"
+            docker image inspect --format '{{index .RepoDigests 0}}' "$image" >> "$RUNNER_TEMP/notes"
+          done
+          (cd "$GITHUB_WORKSPACE" && bash scripts/check-release.sh)
+          gh release create v0.1.0 --verify-tag --title "Skill-Share 0.1.0" \
+            --notes-file "$RUNNER_TEMP/notes" Skill-Share-0.1.0-source.zip \
+            skill_share-0.1.0-py3-none-any.whl SHA256SUMS
