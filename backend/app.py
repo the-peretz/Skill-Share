@@ -6,20 +6,18 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from asyncpg import PostgresError
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
+
+from database import engine
+import identity
 
 
 config = Config()
 config.set_main_option("script_location", "migrations")
 head = ScriptDirectory.from_config(config).get_current_head()
-engine = create_async_engine(
-    "postgresql+asyncpg://postgres@/skillshare?host=/var/run/postgresql",
-    poolclass=NullPool,
-    connect_args={"timeout": 2},
-)
 
 
 def migrate(connection):
@@ -36,6 +34,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(identity.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # FastAPI's default validation details may include user passwords and tokens.
+    return JSONResponse({"detail": "Invalid request fields"}, status_code=422)
 
 
 @app.get("/health/live")
