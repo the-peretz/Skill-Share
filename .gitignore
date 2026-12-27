@@ -1,0 +1,9 @@
+# Local design previews and session metadata
+.superpowers/
+.DS_Store
+.env
+.env.*
+!.env.example
+
+
+.migration/
