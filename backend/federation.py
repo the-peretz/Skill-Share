@@ -96,30 +96,39 @@ async def link(uid: UUID, body: Link, actor=Depends(admin), session=Depends(auth
 
 
 @router.delete("/users/{uid}/oidc")
-async def unlink(uid: UUID, actor=Depends(admin), session=Depends(authenticated)):
-    return await change_link(uid, None, actor, session)
+async def unlink(uid: UUID, body: Link, actor=Depends(admin), session=Depends(authenticated)):
+    return await change_link(uid, None, actor, session, body.issuer, body.subject)
 
 
-async def change_link(uid, subject, actor, session, expected=None):
+async def change_link(uid, subject, actor, session, expected, previous=None):
     try:
         async with engine.begin() as conn:
             await access.lock_admin(conn, session)
             iss = (await active(conn)).issuer
             if expected is not None and expected != iss:
                 raise HTTPException(409, "Issuer changed")
-            if subject and (await query(conn, "SELECT 1 FROM retired_subjects WHERE issuer=:i AND subject=:s",
-                                        i=iss, s=subject)).first():
-                raise HTTPException(409, "Retired subject")
-            if not (await query(conn, "SELECT id FROM users WHERE id=:uid FOR UPDATE", uid=uid)).first():
+            target = (await query(conn, "SELECT managed_by FROM users WHERE id=:uid FOR UPDATE", uid=uid)).first()
+            if not target:
                 raise HTTPException(404, "Unknown account")
             if subject:
+                if target.managed_by == "scim":
+                    raise HTTPException(409, "Standalone SCIM uses password sign-in")
+                # A mode change reserves a link for its old account. Only this
+                # explicitly verified administrator action can restore it.
+                await query(conn, """DELETE FROM retired_subjects WHERE issuer=:i AND subject=:s
+                    AND previous_user=:uid""", i=iss, s=subject, uid=uid)
+                if (await query(conn, "SELECT 1 FROM retired_subjects WHERE issuer=:i AND subject=:s",
+                                i=iss, s=subject)).first():
+                    raise HTTPException(409, "Retired subject")
                 await query(conn, "INSERT INTO oidc_links VALUES (:iss,:sub,:uid)",
                             uid=uid, iss=iss, sub=subject)
             else:
-                await query(conn, """WITH removed AS (
-                    DELETE FROM oidc_links WHERE user_id=:uid AND issuer=:iss RETURNING issuer,subject)
-                    INSERT INTO retired_subjects SELECT * FROM removed ON CONFLICT DO NOTHING""",
-                    uid=uid, iss=iss)
+                removed = await query(conn, """WITH removed AS (
+                    DELETE FROM oidc_links WHERE user_id=:uid AND issuer=:iss AND subject=:old RETURNING issuer,subject)
+                    INSERT INTO retired_subjects(issuer,subject) SELECT * FROM removed RETURNING subject""",
+                    uid=uid, iss=iss, old=previous)
+                if not removed.first():
+                    raise HTTPException(409, "Identity changed. Reload before unlinking.")
             await query(conn, "UPDATE installation SET access_revision=access_revision+1")
             await access.revoke(conn, uid)
             await audit(conn, actor["id"], "oidc.link" if subject else "oidc.unlink", str(uid))

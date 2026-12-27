@@ -361,7 +361,7 @@ export function Mappings({
           <h2>Impact preview</h2>
           <p>
             {preview.changes.length
-              ? "Applying ends all sessions for these accounts. Moving to local or SCIM-only sign-in permanently retires linked subjects and requires a fresh password."
+              ? "Applying ends all sessions for these accounts. Moving to local or SCIM-only sign-in requires a fresh password. Previous subjects are reserved for manual relinking to the same account."
               : "No existing accounts affected."}
           </p>
           {preview.changes.map((c) => (

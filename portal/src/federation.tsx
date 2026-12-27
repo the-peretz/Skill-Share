@@ -126,7 +126,7 @@ export function IdentityLink({ w, user }: { w: Workspace; user: User }) {
               event.preventDefault();
               const subject = new FormData(event.currentTarget).get("subject");
               run(async () => {
-                if (link.subject) await w.request(path, undefined, "DELETE");
+                if (link.subject) await w.request(path, link, "DELETE");
                 else
                   await w.request(
                     path,

@@ -28,7 +28,7 @@ def upgrade():
     op.execute("CREATE INDEX scim_members_user_idx ON scim_members(user_id)")
     op.execute("""
         CREATE TABLE retired_subjects (
-            issuer text NOT NULL, subject text NOT NULL, PRIMARY KEY (issuer,subject)
+            issuer text NOT NULL, subject text NOT NULL, previous_user uuid REFERENCES users, PRIMARY KEY (issuer,subject)
         )
     """)
     op.execute("CREATE TABLE retired_external_ids (external_id text PRIMARY KEY)")

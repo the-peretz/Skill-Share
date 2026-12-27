@@ -243,10 +243,11 @@ def apply_patch(current, body):
 async def delete_user(uid: str, conn: Connection):
     key = UUID(uid)
     await lookup(conn, key)
-    await query(conn, """INSERT INTO retired_subjects SELECT issuer,subject FROM oidc_links
+    await query(conn, """INSERT INTO retired_subjects(issuer,subject) SELECT issuer,subject FROM oidc_links
                         WHERE user_id=:uid ON CONFLICT DO NOTHING""", uid=key)
     await query(conn, """INSERT INTO retired_external_ids SELECT external_id FROM scim_users
                         WHERE user_id=:uid AND external_id IS NOT NULL""", uid=key)
+    await query(conn, "UPDATE retired_subjects SET previous_user=NULL WHERE previous_user=:uid", uid=key)
     await access.sync_user(conn, key, deleted=True)
     await query(conn, "DELETE FROM scim_users WHERE user_id=:uid", uid=key)
     await query(conn, "DELETE FROM oidc_links WHERE user_id=:uid", uid=key)

@@ -216,7 +216,7 @@ async def update(body: Change, session=Depends(recovery)):
             if change["before"] != mode and mode in ("scim", "local"):
                 await query(conn, """WITH removed AS (
                     DELETE FROM oidc_links WHERE user_id=:uid RETURNING issuer,subject)
-                    INSERT INTO retired_subjects SELECT * FROM removed ON CONFLICT DO NOTHING""", uid=uid)
+                    INSERT INTO retired_subjects SELECT issuer,subject,:uid FROM removed ON CONFLICT DO NOTHING""", uid=uid)
                 await query(conn, "UPDATE users SET password_hash=:hash WHERE id=:uid",
                             uid=uid, hash=ident.dummy_hash)
             rules, _ = resolve(p, change["matched"])
@@ -275,7 +275,7 @@ async def identify(conn, claims):
         rules, _ = resolve(policy, claim_groups(policy, claims))
         if not await apply(conn, uid, "oidc", rules):
             return None
-    elif user.managed_by in ("combined", "scim") and policy.mode == user.managed_by:
+    elif user.managed_by == "combined" and policy.mode == user.managed_by:
         record = (await query(conn, """SELECT external_id FROM scim_users
             WHERE user_id=:uid AND directory_active""", uid=uid)).first()
         if not record or not user.granted:

@@ -436,7 +436,9 @@ export function Admin({ w }: Props) {
             user={editing === "new" ? undefined : editing}
             close={() => set(undefined)}
           />
-          {editing !== "new" && <IdentityLink w={w} user={editing} />}
+          {editing !== "new" && editing.managed_by !== "scim" && (
+            <IdentityLink w={w} user={editing} />
+          )}
         </div>
       ) : (
         <div className="stack">
