@@ -3,6 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import signal
+import subprocess
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -59,6 +61,13 @@ def exercise(origin):
     call("teams", {"name": "Test"}, member, 403)
     assert team in call("teams", bearer=member)
     assert department in call("departments", bearer=member)
+    pending = call("device", {"audience": "cli"})
+    race = Path(__file__).with_name("approval_race.py").read_text()
+    subprocess.run(["docker", "compose", "-p", PROJECT, "exec", "-T", "api", "python", "-c", race],
+                   cwd=Path(__file__).resolve().parents[1], timeout=15, check=True, text=True,
+                   input=json.dumps([owner, member, pending["user_code"]]))
+    account["password"] = "changed password"
+    member = call("login", account)["token"]
     call(f"users/{user['id']}", {"active": False}, admin, method="PATCH")
     call(f"users/{user['id']}", {"active": True}, admin, method="PATCH")
     call("me", bearer=member, status=401)

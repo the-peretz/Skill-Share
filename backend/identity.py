@@ -355,9 +355,22 @@ async def device(body: Device):
 
 
 @router.post("/device/approve")
-async def approve(body: Approval, user=Depends(current_user)):
+async def approve(body: Approval, session=Depends(authenticated)):
+    audience, user, token_digest = session
+    if audience != "portal":
+        raise HTTPException(403, "Portal session required")
     await limit("approve:" + user["id"], 10)
     async with engine.begin() as conn:
+        # Account edits lock the user before revoking sessions and devices.
+        # Read the session after acquiring that lock, with a fresh snapshot.
+        await query(conn, "SELECT id FROM users WHERE id = :uid FOR UPDATE", uid=user["id"])
+        valid = await query(conn, """
+            SELECT digest FROM sessions
+            WHERE digest = :digest AND user_id = :uid AND audience = 'portal'
+              AND expires > clock_timestamp() FOR UPDATE
+        """, digest=token_digest, uid=user["id"])
+        if not valid.first():
+            raise HTTPException(401, "Session unavailable")
         result = await query(conn, """
             UPDATE devices SET user_id = :uid
             WHERE code_digest = :code AND audience = :audience
