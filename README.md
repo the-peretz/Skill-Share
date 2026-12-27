@@ -1,32 +1,51 @@
 # Skill-Share
 
-This first increment runs a local FastAPI service with PostgreSQL 16. It provides health checks and a persistent installation ID. Authentication, marketplace features, scanning and the web interface are still planned. See the [migration inventory](docs/migration.md) for the roadmap and release constraints.
+A self-hosted marketplace for sharing versioned AI skills inside a team. Authors submit instructions, supporting files and example cases. Reviewers inspect the package and its checks before release. Team members can discover and download the versions they have permission to use.
 
-## Start locally
+![The Graphite catalog displaying four synthetic example skills](docs/images/catalog.png)
 
-Use a running Docker engine with Docker Compose v2.20 or newer. The first build downloads public images and Python packages. No provider credentials are needed.
+## Run locally
+
+Start with a running Docker engine and Compose v2.20 or later. The first build downloads public images and dependencies. No cloud account, external identity provider or paid AI key is required to start.
 
 ```sh
-docker compose up --build
+docker compose up -d --build --wait
+docker compose exec -T api python -m identity
 ```
 
-In another terminal, check both endpoints.
+Open [Skill-Share on localhost](http://127.0.0.1:3000). Paste the one-time token into the setup form and create an administrator account. The token expires after ten minutes. Generate a replacement with the same command before setup completes. After setup, sign in with your account.
+
+The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or `API_PORT` before starting if either is occupied. The web server proxies the API on the same origin. The catalog starts empty. The screenshot shows synthetic data from a disposable installation.
+
+## Publish your first skill
+
+1. In **Administration**, create a team and add an account if you want to try restricted visibility.
+2. Open **Submit skill**, choose a name and a unique slug, and upload the [example SKILL.md](examples/meeting-summary/SKILL.md). Add the inputs and expected phrases from [cases.json](examples/meeting-summary/cases.json).
+3. Inspect the package in **Review queue**. Scanning runs locally. Without a model, evaluation is unavailable and the version stays pending. [Configure a model](docs/local-model.md) and retry the checks.
+4. Approve the exact version after reviewing it. A release needs approval, a complete successful scan and a passing result for every case. A new version goes through its own checks. A failed update leaves the previous release available.
+5. Open the released skill in **Discover** and download the ZIP. Inspect it before use. The built-in scanner checks a limited set of text patterns and cannot establish that arbitrary instructions are safe.
+
+## Operate the stack
 
 ```sh
-curl -fsS http://127.0.0.1:8000/health/live
+docker compose ps
 curl -fsS http://127.0.0.1:8000/health/ready
+docker compose logs --tail 50 api
+docker compose down
 ```
 
-Set `API_PORT` to a different port before startup if 8000 is busy. The API binds to host loopback. Liveness returns HTTP 200 while the service is running. Readiness checks the current Alembic revision and installation record on each request with a two-second timeout. It returns HTTP 503 if either check fails or PostgreSQL becomes unavailable.
+The database and local package volumes survive shutdown. Adding `--volumes` permanently removes them. See [backup and upgrade instructions](docs/operations.md).
 
-Press Ctrl+C to stop the foreground stack. Run `docker compose down` to remove containers and the network. The database volume survives this command. Adding `--volumes` deletes the database and installation ID.
+**Deployment boundary.** This preview targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener. The shared local socket grants the API database superuser access. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
 
-## Local trust boundary
+## Documentation
 
-Run a single API instance on a trusted development machine. PostgreSQL has networking disabled and listens only on a Unix socket in a project volume shared with the API. The image uses trust authentication for passwordless initialization. Any process with socket access can act as the database superuser, including the API running as an unprivileged Linux user. Keep the volume private and TCP disabled. This configuration is unsuitable for production or untrusted workloads.
+- [Accounts, teams and device approval](docs/identity.md)
+- [Skill API and package formats](docs/http.md)
+- [Local evaluation](docs/local-model.md)
+- [Migration and verification](docs/migration.md)
+- [Contributing](CONTRIBUTING.md), [security reports](SECURITY.md) and [community expectations](CODE_OF_CONDUCT.md)
 
-On startup the API applies numbered Alembic migrations in a transaction. Revision 0001 creates one UUID for the installation. Restarting reuses the same record. A migration error aborts startup. Check `docker compose logs api db` for details.
+## License
 
-## Integration test
-
-Run `python3 tests/runtime_smoke.py` with Python 3.10 or newer and Docker Compose. The test creates a unique project with fresh volumes and an ephemeral loopback port. It checks clean startup, ID persistence across container recreation, a missing table, refused connections, database downtime and recovery. It removes its own stack, volumes and local API image on exit.
+The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. No private tenant data or model weights are included.
