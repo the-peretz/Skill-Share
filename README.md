@@ -23,13 +23,35 @@ The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or
 
 ## Deploy on AWS
 
-From a checkout containing the guided installer, run `./deploy-aws.sh --dry-run` for an offline preview. For a new installation, review the [AWS prerequisites and costs](deployment/terraform/stack/guided.md), then run one command.
+For a **new AWS installation**, use the latest `main` branch. The v0.3.0 release archive predates the guided installer. Skip the local Compose steps above if you only want to deploy on AWS.
+
+### Preview offline
+
+From a fresh checkout, run the walkthrough without AWS credentials, network calls or charges.
+
+```sh
+git clone https://github.com/the-peretz/Skill-Share.git
+cd Skill-Share
+./deploy-aws.sh --dry-run
+```
+
+### Start the guided deployment
+
+Before you begin, read the [AWS setup and recovery guide](deployment/terraform/stack/guided.md). Have these ready.
+
+- macOS or Linux with Python 3.10+, AWS CLI v2, Terraform 1.10+ and local Docker with Linux AMD64 support.
+- An authenticated AWS profile, an existing private versioned S3 bucket for Terraform state and a unique name for a new package bucket.
+- A hostname, a matching regional ACM certificate and trusted IPv4 network ranges. The installer can create a Route 53 alias, or you can configure DNS yourself.
+
+**AWS charges apply.** Multi-AZ RDS, NAT gateways, load balancing and other resources continue to incur charges if you stop partway through. Review each Terraform plan before approving it.
 
 ```sh
 ./deploy-aws.sh
 ```
 
-The installer asks you to review each Terraform plan, builds and publishes images to your ECR repositories, provisions credentials, runs database migrations and checks the HTTPS endpoint. AWS resources incur charges.
+The installer provisions infrastructure, builds and pushes images to your ECR repositories, generates credentials, migrates PostgreSQL and checks service health over HTTPS. Retrieve the ten-minute setup token from the AWS Secrets Manager entry shown at completion. Open your portal, create the first administrator and [connect your LLM gateway](#connect-your-llm-gateway).
+
+The installer has been tested with simulated AWS services, local image builds and a disposable PostgreSQL database over TLS. Live AWS deployment remains unverified.
 
 ## Connect your identity provider
 
@@ -89,6 +111,7 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 - [Local evaluation](docs/local-model.md)
 - [OIDC and SCIM](docs/federation.md)
 - [Community imports, GitHub and Slack](docs/connectors.md)
+- [Guided AWS installation](deployment/terraform/stack/guided.md) · [Manual Terraform setup](deployment/terraform/stack/README.md)
 - [External PostgreSQL, S3 and Terraform](deployment/README.md)
 - [Workflow parity audit](docs/parity.md)
 - [Migration inventory and compatibility boundaries](docs/migration.md)
