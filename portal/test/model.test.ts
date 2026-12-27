@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterSkills, buildPackage, api, type Skill } from "../src/model.ts";
+import {
+  replaceCommunityFile,
+  filterSkills,
+  buildPackage,
+  api,
+  type Skill,
+} from "../src/model.ts";
 
 const skills = [
   {
@@ -119,4 +125,19 @@ test("rejects a changed release before saving its archive", async (t) => {
     ),
     /Refresh/,
   );
+});
+test("failed community replacements clear stale content and require another valid selection", async () => {
+  for (const invalid of [new Uint8Array(262145), new Uint8Array([255])]) {
+    const picker = { files: [new File([invalid], "bad.md")], value: "bad.md" };
+    let content: string | null = "old instructions";
+    const update = (text: string | null) => {
+      content = text;
+    };
+    await assert.rejects(replaceCommunityFile(picker, update));
+    assert.equal(content, null);
+    assert.equal(picker.value, "");
+    picker.files = [new File(["new instructions"], "good.md")];
+    await replaceCommunityFile(picker, update);
+    assert.equal(content, "new instructions");
+  }
 });

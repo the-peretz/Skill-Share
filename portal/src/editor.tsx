@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ArrowRight, FileUp, Play, Plus, Trash2 } from "lucide-react";
 import {
   buildPackage,
+  readTextFile,
+  replaceCommunityFile,
   type Skill,
   type Inspection,
   type Workspace,
@@ -37,12 +39,17 @@ export function Editor({
   );
   const { run, feedback, busy } = useAction();
   const upload = useAction();
+  const [imported, setImported] = useState(false);
+  const blocked = upload.busy || (community && !imported);
+  function replaceInstructions(content: string | null) {
+    setImported(content !== null);
+    setFiles((rows) =>
+      rows.map((f, i) => (i === 0 ? { ...f, content: content ?? "" } : f)),
+    );
+  }
   const { user } = w;
   async function read(file: File, index: number) {
-    if (file.size > 262144) throw Error("Choose a text file up to 256 KiB.");
-    const content = new TextDecoder("utf-8", { fatal: true }).decode(
-      await file.arrayBuffer(),
-    );
+    const content = await readTextFile(file);
     setFiles((rows) =>
       rows.map((f, i) =>
         i === index ? { path: i ? file.name : "SKILL.md", content } : f,
@@ -50,6 +57,7 @@ export function Editor({
     );
   }
   async function submit(data: FormData) {
+    if (blocked) return;
     const fields = Object.fromEntries(data);
     if (base && fields.version === base.v.version)
       throw Error("Choose a new version number.");
@@ -93,8 +101,10 @@ export function Editor({
               required
               disabled={upload.busy}
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) upload.run(() => read(file, 0));
+                const picker = e.currentTarget;
+                upload.run(() =>
+                  replaceCommunityFile(picker, replaceInstructions),
+                );
               }}
             />
             {upload.feedback}
@@ -323,7 +333,7 @@ export function Editor({
         {!w.capabilities.evaluation && <ModelNotice />}
         <ModelDisclosure />
         {feedback}
-        <button disabled={busy || upload.busy} className="primary">
+        <button disabled={busy || blocked} className="primary">
           Submit for review
           <ArrowRight />
         </button>

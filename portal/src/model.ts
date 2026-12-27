@@ -142,3 +142,28 @@ export function buildPackage(
     }),
   };
 }
+
+export async function readTextFile(file: File) {
+  if (file.size > 262144) throw Error("Choose a text file up to 256 KiB.");
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    await file.arrayBuffer(),
+  );
+}
+
+export async function replaceCommunityFile(
+  picker: { files: ArrayLike<File> | null; value: string },
+  update: (text: string | null) => void,
+) {
+  update(null);
+  const file = picker.files?.[0];
+  if (!file) return;
+  try {
+    const text = await readTextFile(file);
+    if (!text.trim() || text.includes("\0"))
+      throw Error("Choose a nonempty SKILL.md text file.");
+    update(text);
+  } catch (error) {
+    picker.value = "";
+    throw error;
+  }
+}
