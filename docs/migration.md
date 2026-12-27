@@ -31,8 +31,8 @@ These checks use disposable data. They establish behavior for the new interfaces
 ## Compatibility boundaries
 
 - This is a new installation. There is no automatic migration of users, sessions, installed packages, audit history or tenant data.
-- Packages contain bounded UTF-8 text. The scanner inspects every file with a limited set of static rules. It does not run untrusted code, ingest arbitrary repository archives or replace a full security audit.
-- The community workflow accepts local text and optionally one file from a public GitHub repository. The server does not fetch arbitrary user-supplied URLs.
+- Packages contain bounded UTF-8 text. The scanner checks every file and inspects Python syntax trees. It does not run untrusted code, ingest arbitrary repository archives or replace a full security audit.
+- The portal accepts local text folders and optionally one file from a public GitHub repository. The server does not fetch arbitrary user-supplied URLs.
 - The CLI and MCP use explicit first-party device grants. They do not configure other applications, write credentials into discovery URLs or provide a general-purpose third-party OAuth broker. npm metadata advertises the current release.
 - Migration 0008 adds [team and department managers](identity.md#team-and-department-managers) for portal reviews. Administrators assign these roles explicitly. Managers need every membership required by a skill and must manage at least one of its groups. Global reviews remain administrator-only. MCP has no tool for permanent deletion.
 - A successful automated run establishes integration behavior with test doubles. It does not verify a live model, an external organization, cloud permissions or third-party delivery.

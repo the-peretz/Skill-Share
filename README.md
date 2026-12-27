@@ -1,6 +1,8 @@
 # Skill-Share
 
-A self-hosted marketplace for sharing versioned AI skills inside a team. Authors submit instructions, supporting files and example cases. Reviewers inspect the package and its checks before release. Team members can discover and download the versions they have permission to use.
+Share AI skills inside your organization. Submit a folder of instructions and examples, review changes side by side, and publish only after the package passes scanning and model evaluation. Members can use the portal, CLI, npm registry or MCP to access approved releases.
+
+[Quick start](#run-locally) · [LLM gateway](#connect-your-llm-gateway) · [Production deployment](deployment/README.md) · [Client guide](docs/clients.md)
 
 ![The Graphite catalog displaying four synthetic example skills](docs/images/catalog.png)
 
@@ -29,9 +31,11 @@ You can skip this step to browse, submit and review. Publication waits for a pas
 
 1. In **Administration**, create a team and add an account if you want to try restricted visibility.
 2. Open **Submit skill**, choose a name and a unique slug, and upload the [example SKILL.md](examples/meeting-summary/SKILL.md). Add the inputs and expected phrases from [cases.json](examples/meeting-summary/cases.json).
-3. Inspect the package in **Review queue**. Scanning runs locally. Without a model, evaluation is unavailable and the version stays pending. [Configure a model](docs/local-model.md) and retry the checks.
-4. Approve the exact version after reviewing it. A release needs approval, a complete successful scan and a passing result for every case. A new version goes through its own checks. A failed update leaves the previous release available.
-5. Open the released skill in **Discover** and download the ZIP or add it to **My installs** for CLI sync. Inspect it before use. The built-in scanner checks a limited set of text patterns and cannot establish that arbitrary instructions are safe.
+3. Inspect the package in **Review queue**. Use **Scan package** to inspect a submission before saving. The worker independently scans the submitted package. Without a model, evaluation is unavailable and the version stays pending. [Configure a model](docs/local-model.md) and retry the checks.
+4. Review and approve the exact version. Local onboarding allows one person to try the workflow. Production requires a different eligible reviewer. A release needs approval, a complete successful scan and a passing result for every case. A new version goes through its own checks. A failed update leaves the previous release available.
+5. Open the released skill in **Discover** and download the ZIP or add it to **My installs** for CLI sync. Inspect it before use. The [static analyzer](docs/marketplace.md#package-checks-and-storage) checks text and Python syntax without executing the files. Always inspect skills before use.
+
+To revise a release, submit a new version with a changelog. The details page lets you compare files, review feedback or restore a previous version as a new submission. All versions follow the same release rules.
 
 ## Install with the CLI
 
@@ -57,9 +61,9 @@ docker compose logs --tail 50 api
 docker compose down
 ```
 
-The database and local package volumes survive shutdown. Adding `--volumes` permanently removes them. See [backup and upgrade instructions](docs/operations.md).
+The database and local package volumes survive shutdown. Adding `--volumes` permanently removes them and the default gateway encryption key. Keep a separate backup of that key. See [backup and upgrade instructions](docs/operations.md).
 
-**Deployment boundary.** This preview targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener. PostgreSQL authenticates the API by its operating-system identity on the private socket. The local API owns its schema and has no database superuser privileges. The [external deployment](deployment/README.md) separates the runtime and migration roles. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
+**Deployment boundary.** The default Compose stack targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener and authenticates the API by its operating-system identity on the private socket. The local API owns its schema and has no database superuser privileges. The [external deployment](deployment/README.md) separates the runtime and migration roles. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
 
 ## Documentation
 

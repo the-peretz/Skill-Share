@@ -16,11 +16,15 @@ This review compares the initial public preview against the fixed reference inve
 | MCP | Discovery, versions, files, comparison, subscriptions, optional author and reviewer tools | No general OAuth broker, authored-skills resource, repair wizard or permanent deletion. Audit access is global and requires reviewer scope. |
 | Deployment | Local Compose and optional TLS PostgreSQL, S3 and private bucket Terraform example | The local socket initially permits database administrator access. The cloud example provides storage infrastructure only. It does not provision an entire environment. |
 
-## Priorities
+## Release candidate changes
 
-1. Make gateway configuration possible for a workspace administrator without editing server files. Keep environment-managed settings authoritative.
-2. Protect the review boundary, improve database isolation and test backup and restore of real packages.
-3. Add review feedback, version comparison and a safe way to resubmit previous content. Preserve a separate decision and new checks for every submission.
-4. Treat client configuration, automatic enrollment, repository scanning, federation and destructive lifecycle operations as compatibility decisions. Do not silently rewrite client settings, expose credentials in URLs or widen existing device grants.
+- **Model setup.** Administrators can test and save an OpenAI-compatible gateway in the portal. The operator can instead pin credentials and a model. Model changes invalidate in-flight evaluation evidence.
+- **Authoring and review.** The editor supports folder import, preflight scanning and per-version changelogs. Reviewers can compare versions and leave private feedback. Restoring an earlier version creates a new submission. Independent approval is the production default.
+- **Scanning.** The offline folder command handles bounded UTF-8 trees without running package code. The server checks all submitted files and returns per-file findings. This does not provide arbitrary remote repository analysis.
+- **Deployment.** The bundled database uses peer authentication with a non-superuser. The external stack uses a separate migration service, restricted runtime credentials, an HTTPS overlay and file-backed secrets. Recovery tests cover gateway keys and packages.
+
+## Remaining compatibility decisions
+
+Persistent drafts, guided repair and test generation, automatic department installations, client configuration, SCIM Groups, general-purpose OAuth discovery, per-department notifications and permanent deletion remain outside this candidate. Do not assume a drop-in replacement for an existing installation. The workflow tests use synthetic fixtures. They do not establish interoperability with a particular production identity provider, model or cloud account.
 
 See [the verification guide](verification.md) for local execution and [the migration inventory](migration.md) for scope and test families.
