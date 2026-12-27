@@ -10,6 +10,8 @@ import socket
 import tempfile
 from typing import Literal
 
+from cryptography.fernet import Fernet
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
 from pydantic import Field, SecretStr
@@ -18,7 +20,9 @@ import identity
 from database import engine
 
 router = APIRouter(prefix="/api/gateway", dependencies=[Depends(identity.admin)])
-settings = Path("/gateway/connection.json")
+key_file = Path("/gateway/master.key")
+# Hold through commit and publication so evaluation cannot finalize in between.
+change_lock = asyncio.Lock()
 allowed = {entry.strip().rstrip("/") for entry in os.getenv("MODEL_ALLOWED_BASE_URLS", "").split(",")}
 
 
@@ -43,39 +47,52 @@ active: Connection | None = None
 managed = False
 
 
-def configure():
+def cipher(*, create=False):
+    external = os.getenv("MODEL_ENCRYPTION_KEY_FILE")
+    path = Path(external) if external else key_file
+    if create and not external and not path.exists():
+        # Publish a complete, private key without ever replacing an existing one.
+        with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
+            temp.write(Fernet.generate_key())
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.link(temp.name, path)
+    return Fernet(path.read_bytes().strip())
+
+
+async def configure(conn):
     global active, managed
     base, model, key = (os.getenv(name, "") for name in ("MODEL_BASE_URL", "MODEL_NAME", "MODEL_API_KEY"))
     managed = bool(base or model or key)
+    row = (await identity.query(conn, "SELECT id, gateway_ciphertext FROM installation")).one()
     try:
         if managed:
             active = Connection(base.rstrip("/"), model, key)
-        elif settings.exists():
-            active = Connection(**json.loads(settings.read_text()))
+        elif row.gateway_ciphertext is not None:
+            data = json.loads(cipher().decrypt(row.gateway_ciphertext))
+            if data.pop("installation") != str(row.id):
+                raise ValueError()
+            active = Connection(**data)
         else:
             active = None
+            if os.getenv("MODEL_ENCRYPTION_KEY_FILE"):
+                cipher()
         if active:
             active.endpoint()
     except Exception:
-        raise RuntimeError("Invalid model configuration. Check the gateway volume or MODEL_BASE_URL, "
-                           "MODEL_NAME and MODEL_API_KEY.") from None
+        raise RuntimeError("Cannot load the model configuration. Check the gateway encryption key "
+                           "and operator settings. See docs/operations.md.") from None
 
 
-def persist(connection):
-    # No await between atomic replacement and publishing the immutable snapshot.
-    global active
-    if connection is None:
-        settings.unlink(missing_ok=True)
-    else:
-        with tempfile.NamedTemporaryFile(dir=settings.parent, mode="w", delete=False) as temp:
-            try:
-                json.dump(asdict(connection), temp)
-                temp.flush()
-                os.fsync(temp.fileno())
-                os.replace(temp.name, settings)
-            finally:
-                Path(temp.name).unlink(missing_ok=True)
-    active = connection
+async def persist(conn, installation, candidate):
+    encrypted = None
+    if candidate:
+        payload = dict(installation=str(installation), **asdict(candidate))
+        try:
+            encrypted = cipher(create=True).encrypt(json.dumps(payload).encode())
+        except (ValueError, OSError):
+            raise HTTPException(503, "Check the gateway encryption key and private volume.") from None
+    await identity.query(conn, "UPDATE installation SET gateway_ciphertext=:value", value=encrypted)
 
 
 def public(address):
@@ -189,11 +206,11 @@ async def test(body: Draft):
     return {"ok": True}
 
 
-async def commit(session, previous, candidate):
+async def write_settings(session, previous, candidate):
     _, actor, digest = session
     async with engine.begin() as conn:
         # Use the same lock order as account edits. A slow probe holds no locks.
-        await identity.query(conn, "SELECT id FROM installation FOR UPDATE")
+        installation = (await identity.query(conn, "SELECT id FROM installation FOR UPDATE")).scalar_one()
         if not (await identity.query(conn, """
             SELECT id FROM users WHERE id=:uid AND active AND is_admin FOR UPDATE
         """, uid=actor["id"])).first():
@@ -203,11 +220,18 @@ async def commit(session, previous, candidate):
             raise HTTPException(409, "Gateway settings changed. Refresh and try again.")
         action = "gateway.save" if candidate else "gateway.disable"
         await identity.audit(conn, actor["id"], action, "portal")
+        await persist(conn, installation, candidate)
+
+
+async def commit(session, previous, candidate):
+    global active
+    async with change_lock:
         try:
-            persist(candidate)
-        except OSError:
-            raise HTTPException(503, "Cannot write the private gateway volume.") from None
-    return await status()
+            await write_settings(session, previous, candidate)
+        except SQLAlchemyError:
+            raise HTTPException(503, "Gateway update could not be confirmed. Refresh and try again.") from None
+        active = candidate
+        return await status()
 
 
 @router.post("")

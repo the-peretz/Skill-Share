@@ -35,11 +35,11 @@ def migrate(connection):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    gateway.configure()
     connectors.configure()
     federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
         await connection.run_sync(migrate)
+        await gateway.configure(connection)
     tasks = [asyncio.create_task(work()) for work in (worker.run, connectors.run)]
     try:
         yield

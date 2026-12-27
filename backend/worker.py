@@ -63,9 +63,8 @@ async def process(job):
     else:
         async with asyncio.timeout(280):
             result = await check(job, connection)
-    async with engine.begin() as conn:
-        # Serialize final evidence with gateway changes, after all network calls.
-        await query(conn, "SELECT id FROM installation FOR SHARE")
+    # Serialize final evidence with gateway changes, after all network calls.
+    async with gateway.change_lock, engine.begin() as conn:
         if result and result[0] == "passed" and connection is not gateway.active:
             result = CHANGED
         await lock_skill(conn, job.slug)

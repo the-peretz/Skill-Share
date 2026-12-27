@@ -187,7 +187,21 @@ def exercise():
     assert call("gateway", admin) == saved
     assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
     assert call("assist", owner, dict(action="review", text="hello"))["output"] == "Unassigned"
-    assert compose("exec", "-T", "api", "stat", "-c", "%a", "/gateway/connection.json") == "600"
+    assert compose("exec", "-T", "api", "stat", "-c", "%a", "/gateway/master.key") == "600"
+    assert sql("SELECT gateway_ciphertext IS NOT NULL AND position('fixture-keyed'::bytea "
+               "in gateway_ciphertext) = 0 FROM installation") == "t"
+    # Reject the transaction at COMMIT, after the encrypted update and audit insert.
+    sql("""
+        CREATE FUNCTION reject_gateway() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'fixture rollback'; END $$;
+        CREATE CONSTRAINT TRIGGER reject_gateway AFTER UPDATE ON installation
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_gateway()
+    """)
+    call("gateway/disable", admin, {}, 503)
+    call("gateway", admin, dict(config, model="rotated", key="fixture-rotated"), 503)
+    assert call("gateway", admin) == saved
+    assert sql("SELECT count(*) FROM audit_events WHERE action LIKE 'gateway.%'") == "1"
+    sql("DROP TRIGGER reject_gateway ON installation; DROP FUNCTION reject_gateway()")
     compose(*portal, "up", "--force-recreate", "--no-deps", "--wait", "--wait-timeout", "60", "api", timeout=90)
     origin = check_ready()
     assert call("gateway", admin) == saved
@@ -201,7 +215,7 @@ def exercise():
     assert not call("gateway", admin, dict(base_url=base, model="fixture", key_action="remove"))["has_key"]
     assert not call("gateway/disable", admin, {})["enabled"]
     assert not call("capabilities", owner)["evaluation"]
-    compose("exec", "-T", "api", "test", "!", "-e", "/gateway/connection.json")
+    assert sql("SELECT gateway_ciphertext IS NULL FROM installation") == "t"
     assert "fixture-rotated" not in compose("logs", "api")
     events = [row for row in call("audit", admin) if row["action"].startswith("gateway.")]
     assert {row["action"] for row in events} == {"gateway.save", "gateway.disable"}

@@ -3,6 +3,10 @@ import asyncio
 import base64
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from cryptography.fernet import Fernet
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -146,6 +150,30 @@ async def exercise(api):
     assert await connectors.process_one() and await connectors.process_one()
     assert all(r["status"] == "delivered" for r in (await api.get("/api/deliveries")).json())
     assert len(pulls) == 1
+    # A restored gateway needs its installation's encryption key.
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "external.key"
+        credential = Fernet.generate_key()
+        path.write_bytes(credential)
+        with patch.dict(os.environ, {"MODEL_ENCRYPTION_KEY_FILE": str(path)}, clear=True), \
+                patch.object(gateway, "complete", AsyncMock(return_value="OK")):
+            draft = dict(base_url="https://example.invalid/v1", model="fixture",
+                         key_action="replace", key="synthetic-api-key")
+            assert (await api.post("/api/gateway", json=draft)).status_code == 200
+            gateway.active = None
+            async with engine.connect() as conn:
+                path.unlink()
+                with TestCase().assertRaises(RuntimeError):
+                    await gateway.configure(conn)
+                assert not path.exists()
+                path.write_bytes(Fernet.generate_key())
+                with TestCase().assertRaises(RuntimeError):
+                    await gateway.configure(conn)
+                path.write_bytes(credential)
+                await gateway.configure(conn)
+                assert gateway.active.key == draft["key"]
+            assert (await api.post("/api/gateway/disable")).status_code == 200
+            assert path.read_bytes() == credential
     # Revoke the current portal session while a gateway save is testing connectivity.
     async def revoke(*args):
         async with engine.begin() as conn:

@@ -6,7 +6,7 @@ The default stack is for one trusted host. Keep the database socket volume priva
 
 Use a private directory outside the checkout. Back up the database and files from the same point in time. The example assumes the bundled PostgreSQL service and local package storage. With remote storage, retain a matching object-store snapshot instead. Record the Git revision and keep operator configuration in a separate secrets store.
 
-The portal gateway connection and bearer key live separately in the API-only `gateway` volume. The example deliberately excludes them from the rehearsal. For disaster recovery, keep the endpoint, model and a replacement key in your secrets manager or take a separate encrypted snapshot of this volume while the API is stopped. Reconfigure the gateway only after verifying the restored installation and the intended destination. Keep the volume private to one installation and one API process.
+The database dump includes the encrypted portal gateway settings. If you configured a gateway, separately back up the matching Fernet key in your secret manager. For the default API-only `gateway` volume, take an encrypted snapshot of the volume while the API is stopped. For `MODEL_ENCRYPTION_KEY_FILE`, retain the matching secret version. Record which key goes with each backup. The commands below cover only the database and packages.
 
 ```sh
 set -eu
@@ -24,9 +24,16 @@ printf 'Snapshot directory %s\n' "$backup"
 
 If a command fails, check disk capacity and service logs. Restart the original API when it is safe to resume writes. Treat snapshots as sensitive. The database includes credential hashes, sessions and audit records. Keep encrypted copies off the host.
 
+## Gateway key recovery
+
+1. Stop the API. Restore the database with the original installation ID and verify the intended model destination before allowing outbound traffic.
+2. For a real recovery, restore the matching `gateway` volume snapshot to this installation only. Check that `/gateway/master.key` belongs to UID 10001 and has mode 0600. If using an external secret, mount the matching file read-only at the path configured by `MODEL_ENCRYPTION_KEY_FILE`.
+3. Start one API process and check readiness. Without a matching key, the API refuses to load encrypted settings. An environment-managed model takes precedence and bypasses those settings. Verify the connection in **Manage → LLM gateway** before resuming normal use.
+4. If the encryption key is permanently lost, preserve the database backup. To discard the unrecoverable connection, run `UPDATE installation SET gateway_ciphertext = NULL` on the restored database while the API is stopped. Provision a fresh external key or an empty private gateway volume, restart and reconfigure the gateway. Rotate the provider API key at its source if exposure is suspected.
+
 ## Restore rehearsal
 
-Use a separate Compose project with empty volumes and two free local ports. Never run a restore against a live installation. Start from the backed-up application revision. Verify the archive source before extraction.
+Use a separate Compose project with empty volumes and two free local ports. Never run a restore against a live installation. Start from the backed-up application revision. Verify the archive source before extraction. The rehearsal deliberately clears the encrypted gateway settings in the restored copy to keep provider traffic disabled. Leave the original key volume untouched.
 
 ```sh
 # Run in a dedicated shell. Set backup to the verified snapshot directory.
@@ -35,14 +42,14 @@ export COMPOSE_FILE=docker-compose.yml
 export COMPOSE_DISABLE_ENV_FILE=1
 export GITHUB_IMPORT_ENABLED=false GITHUB_SYNC_ENABLED=false SLACK_ENABLED=false
 export SCIM_ENABLED=false OIDC_ENABLED=false
-export MODEL_ALLOWED_BASE_URLS='' MODEL_BASE_URL='' MODEL_NAME='' MODEL_API_KEY='' PUBLIC_ORIGIN=''
+export MODEL_ENCRYPTION_KEY_FILE='' MODEL_ALLOWED_BASE_URLS='' MODEL_BASE_URL='' MODEL_NAME='' MODEL_API_KEY='' PUBLIC_ORIGIN=''
 export SLACK_WEBHOOK_URL='' GITHUB_SYNC_TOKEN='' SCIM_TOKEN='' OIDC_CLIENT_SECRET=''
 export COMPOSE_PROJECT_NAME="restore-$(date +%s)"
 export API_PORT=18000 WEB_PORT=13000
 docker compose up -d --wait db
 docker compose exec -T db pg_restore -U postgres --exit-on-error --single-transaction -d skillshare < "$backup/database.dump"
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d skillshare \
-  -c 'TRUNCATE sessions, devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL;'
+  -c 'TRUNCATE sessions, devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL, gateway_ciphertext=NULL;'
 docker compose run --build --rm --no-deps -T api python -c 'import sys,tarfile
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as source:
     source.extractall("/packages", filter="data")' < "$backup/packages.tar"
