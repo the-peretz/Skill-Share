@@ -7,3 +7,15 @@
 
 
 .migration/
+
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+dist/
+.pytest_cache/
+.terraform/
+*.tfstate*
+*.tfvars
+*.egg-info/
+coverage/

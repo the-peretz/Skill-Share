@@ -1,0 +1,16 @@
+# HTTP contract
+
+Use the same origin as the web portal. All paths below start with `/api`. Send `Authorization: Bearer <token>` and JSON. IDs are strings. Collections are arrays. Errors include `detail`. The setup, session and device routes are described in [identity](identity.md).
+
+## Catalog
+
+- `GET /skills` returns visible skills. `GET /skills/{slug}` returns a skill with a `versions` array, newest first. Each skill has `slug,name,description,team_id,department_id,owner_id,latest,released`. Both latest and released are version objects or null. Regular consumers see released material only.
+- A version has `id,version,scan,evaluation,decision,status,created_at`. Status is pending, rejected or released. Scan and evaluation use pending, passed, failed, unavailable or error. Decision is pending, approved or rejected.
+- `POST /skills` accepts `{slug,name,description,version,team_id,department_id,files,cases}`. Use a lower-case URL slug and a three-part numeric version. Scope fields are nullable. Files map relative filenames to text, including SKILL.md. Cases are an array of `{input,contains}` where contains is a nonempty string array. The same slug creates another version. Only owner or administrator can update.
+- `GET /skills/{slug}/download` returns the released ZIP. `GET /skills/{slug}/manifest` returns `{slug,version,files}`, mapping relative names to SHA-256 hex digests. `GET /skills/{slug}/versions/{id}` returns the visible version with files and cases for inspection.
+- `POST /skills/{slug}/versions/{id}/review` accepts `{decision:"approved"|"rejected"}` from an administrator. `POST /skills/{slug}/versions/{id}/retry` retries failed or unavailable checks.
+- `GET /capabilities` returns booleans including `evaluation`. `POST /playground` accepts `{instruction,input}` and returns `{output}`. Evaluation uses the configured model only.
+
+## Local examples
+
+For the example in `examples/meeting-summary/`, upload SKILL.md as the main file and enter the example cases separately. Example content uses synthetic data. A model response still has to satisfy the cases before publication.

@@ -1,0 +1,4 @@
+[
+  {"input":"Mira agreed to send the agenda by Thursday.", "contains":["Mira","Thursday"]},
+  {"input":"The team needs to book a room. Nobody was assigned.", "contains":["Unassigned"]}
+]
