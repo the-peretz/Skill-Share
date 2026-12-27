@@ -1,0 +1,54 @@
+services:
+  scanner:
+    extends:
+      file: ../docker-compose.yml
+      service: scanner
+  api:
+    build: ../backend
+    networks: [default, checks]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set a PostgreSQL URL}
+      DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
+      GITHUB_IMPORT_ENABLED: ${GITHUB_IMPORT_ENABLED:-}
+      GITHUB_SYNC_ENABLED: ${GITHUB_SYNC_ENABLED:-}
+      GITHUB_SYNC_REPO: ${GITHUB_SYNC_REPO:-}
+      GITHUB_SYNC_TOKEN: ${GITHUB_SYNC_TOKEN:-}
+      SLACK_ENABLED: ${SLACK_ENABLED:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      OIDC_ENABLED: ${OIDC_ENABLED:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_AUTHORIZATION_URL: ${OIDC_AUTHORIZATION_URL:-}
+      OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SCIM_ENABLED: ${SCIM_ENABLED:-}
+      SCIM_TOKEN: ${SCIM_TOKEN:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      PACKAGE_STORAGE: ${PACKAGE_STORAGE:-local}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-}
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+    depends_on:
+      scanner:
+        condition: service_started
+    volumes:
+      - packages:/packages
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 10
+  web:
+    extends:
+      file: ../docker-compose.yml
+      service: web
+
+networks:
+  checks:
+    internal: true
+
+volumes:
+  packages:
