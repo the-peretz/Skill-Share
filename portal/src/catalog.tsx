@@ -1,0 +1,477 @@
+import { useState } from "react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Box,
+  Check,
+  Download,
+  FileCode,
+  FolderOpen,
+  Globe2,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  filterSkills,
+  type Workspace,
+  type Skill,
+  type Inspection,
+  type Detail,
+} from "./model";
+import {
+  Badge,
+  ModelNotice,
+  Options,
+  Refresh,
+  Resource,
+  SubmitLink,
+  Title,
+  useAction,
+} from "./ui";
+import { Editor } from "./editor";
+
+type CatalogProps = { w: Workspace; mode: "discover" | "installs" | "review" };
+function scope(w: Workspace, s: Skill) {
+  return (
+    [
+      w.teams.find((t) => t.id === s.team_id)?.name,
+      w.departments.find((t) => t.id === s.department_id)?.name,
+    ]
+      .filter(Boolean)
+      .join(" / ") || "Everyone"
+  );
+}
+export function Catalog({ w, mode }: CatalogProps) {
+  return (
+    <Resource
+      load={() =>
+        w.request<Skill[]>(mode === "installs" ? "/installs" : "/skills")
+      }
+    >
+      {(skills) => <Listing w={w} mode={mode} skills={skills} />}
+    </Resource>
+  );
+}
+function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
+  const [query, search] = useState(""),
+    [team, filter] = useState(""),
+    [status, show] = useState(""),
+    [sort, order] = useState("recent");
+  const discover = mode === "discover",
+    review = mode === "review";
+  const list = filterSkills(skills, query, team, review ? "pending" : status);
+  if (sort === "popular")
+    list.sort((a, b) => (b.install_count ?? 0) - (a.install_count ?? 0));
+  if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name));
+  const filtered = query || team || status;
+  return (
+    <>
+      <Title
+        title={
+          discover ? "Discover skills" : review ? "Review queue" : "My installs"
+        }
+        description={
+          discover
+            ? "Explore skills shared across your workspace."
+            : review
+              ? "Inspect pending versions and their checks before publication."
+              : "Your saved releases. Download a ZIP to use a skill locally."
+        }
+      >
+        <Refresh refresh={w.refresh} />
+        {discover && <SubmitLink />}
+      </Title>
+      {!w.capabilities.evaluation && review && <ModelNotice />}
+      <div className="tools">
+        <div className="search">
+          <Search />
+          <input
+            type="search"
+            aria-label="Search skills"
+            placeholder="Search skills by name or description"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+        <select
+          aria-label="Filter team"
+          value={team}
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">All teams</option>
+          <option value="global">No team</option>
+          <Options groups={w.teams} />
+        </select>
+        {discover && (
+          <select
+            aria-label="Filter status"
+            value={status}
+            onChange={(e) => show(e.target.value)}
+          >
+            <option value="">All statuses</option>
+            <option value="released">Has release</option>
+            <option value="pending">Pending</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        )}
+      </div>
+      <div className="between results">
+        <small>
+          {list.length} {list.length === 1 ? "skill" : "skills"}
+        </small>
+        <select
+          aria-label="Sort skills"
+          value={sort}
+          onChange={(e) => order(e.target.value)}
+        >
+          <option value="recent">Recent first</option>
+          {skills.some((s) => s.install_count !== undefined) && (
+            <option value="popular">Most installed</option>
+          )}
+          <option value="name">Name A–Z</option>
+        </select>
+      </div>
+      {list.length ? (
+        <div className="cards">
+          {list.map((s) => {
+            const version = mode === "installs" ? s.released! : s.latest;
+            return (
+              <a key={s.slug} className="card panel" href={"#skill/" + s.slug}>
+                <div className="between">
+                  <div className="row">
+                    <span className="tile">
+                      <Box />
+                    </span>
+                    <Badge value={version.status} />
+                  </div>
+                  <ArrowUpRight />
+                </div>
+                <h3>{s.name}</h3>
+                <p>{s.description}</p>
+                <footer>
+                  <span>{scope(w, s)}</span>
+                  <code>v{version.version}</code>
+                  {s.install_count !== undefined && (
+                    <code title="Installs">
+                      <Download /> {s.install_count}
+                    </code>
+                  )}
+                </footer>
+              </a>
+            );
+          })}
+        </div>
+      ) : (
+        <section className="panel empty">
+          <span className="tile">
+            <FolderOpen />
+          </span>
+          <h2>
+            {filtered
+              ? "No matching skills"
+              : discover
+                ? "Share the first skill"
+                : review
+                  ? "No pending reviews"
+                  : "No installs yet"}
+          </h2>
+          <p>
+            {filtered
+              ? "Try a different search or change your filters."
+              : discover
+                ? "Start with a SKILL.md file and an example input. Each version goes through scanning, evaluation and review."
+                : review
+                  ? "New submissions appear here for review."
+                  : "Open a released skill and add it to My installs."}
+          </p>
+          {filtered ? (
+            <button
+              onClick={() => {
+                search("");
+                filter("");
+                show("");
+              }}
+            >
+              Clear filters
+            </button>
+          ) : discover ? (
+            <div className="row">
+              <SubmitLink />
+              <a className="button" href="#community">
+                <Globe2 />
+                Import SKILL.md
+              </a>
+            </div>
+          ) : (
+            <a className="button" href="#discover">
+              Browse skills
+            </a>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+export function SkillPage({
+  w,
+  slug,
+  edit,
+}: {
+  w: Workspace;
+  slug: string;
+  edit: boolean;
+}) {
+  const path = "/skills/" + slug;
+  return (
+    <Resource load={() => w.request<Detail>(path)}>
+      {(s) =>
+        edit && !w.user.is_admin && s.owner_id !== w.user.id ? (
+          <p role="alert">Owner or administrator access required.</p>
+        ) : edit ? (
+          <Resource
+            load={() =>
+              w.request<Inspection>(path + "/versions/" + s.latest.id)
+            }
+          >
+            {(v) => <Editor w={w} base={{ s, v }} />}
+          </Resource>
+        ) : (
+          <Details w={w} s={s} />
+        )
+      }
+    </Resource>
+  );
+}
+function Release({ w, s }: { w: Workspace; s: Skill }) {
+  const action = useAction();
+  const { slug, released } = s;
+  async function download() {
+    if (!released) return;
+    const filename = slug + "-" + released.version + ".zip";
+    const blob = await w.request<Blob>(
+      "/skills/" + slug + "/download",
+      undefined,
+      "GET",
+      filename,
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+  return (
+    <section className="panel">
+      <div className="between">
+        <div>
+          <small>Current release</small>
+          <h3>v{released?.version}</h3>
+        </div>
+        <div className="row">
+          <Resource load={() => w.request<Skill[]>("/installs")}>
+            {(list) => {
+              const installed = list.some((item) => item.slug === slug);
+              return (
+                <button
+                  disabled={action.busy}
+                  onClick={() =>
+                    action.run(async () => {
+                      await w.request(
+                        "/installs/" + slug,
+                        undefined,
+                        installed ? "DELETE" : "PUT",
+                      );
+                      w.refresh();
+                    })
+                  }
+                >
+                  {installed ? (
+                    <>
+                      <Trash2 />
+                      Remove from installs
+                    </>
+                  ) : (
+                    <>
+                      <Plus />
+                      Add to My installs
+                    </>
+                  )}
+                </button>
+              );
+            }}
+          </Resource>
+          <button
+            className="primary"
+            disabled={action.busy}
+            onClick={() => action.run(download)}
+          >
+            <Download />
+            Download ZIP
+          </button>
+        </div>
+      </div>
+      {action.feedback}
+    </section>
+  );
+}
+function Details({ w, s }: { w: Workspace; s: Detail }) {
+  const [id, select] = useState(s.latest.id);
+  return (
+    <>
+      <a href="#discover" className="row back">
+        <ArrowLeft />
+        Discover
+      </a>
+      <Title title={s.name}>
+        <Refresh refresh={w.refresh} />
+        {(w.user.is_admin || s.owner_id === w.user.id) && (
+          <a className="button" href={"#edit/" + s.slug}>
+            <Plus />
+            New version
+          </a>
+        )}
+      </Title>
+      <div className="stack">
+        <div>
+          <p>{s.description}</p>
+          <code>
+            {s.slug} · {scope(w, s)}
+          </code>
+        </div>
+        {s.released && <Release w={w} s={s} />}
+        <section className="panel stack">
+          <div className="between">
+            <h2>Version history</h2>
+            <select
+              aria-label="Version history"
+              value={id}
+              onChange={(e) => select(e.target.value)}
+            >
+              {s.versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  v{v.version} · {v.status}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Resource
+            key={id}
+            load={() =>
+              w.request<Inspection>("/skills/" + s.slug + "/versions/" + id)
+            }
+          >
+            {(v) => <Inspect w={w} s={s} v={v} />}
+          </Resource>
+        </section>
+      </div>
+    </>
+  );
+}
+function Inspect({ w, s, v }: { w: Workspace; s: Skill; v: Inspection }) {
+  const [file, select] = useState("SKILL.md");
+  const { busy, feedback, run } = useAction();
+  const current = s.latest.id === v.id && v.status === "pending";
+  function act(decision?: string) {
+    run(async () => {
+      await w.request(
+        "/skills/" +
+          s.slug +
+          "/versions/" +
+          v.id +
+          (decision ? "/review" : "/retry"),
+        decision ? { decision } : {},
+      );
+      w.refresh();
+    });
+  }
+  return (
+    <>
+      <div className="row">
+        <Badge value={v.status} />
+        <code>{new Date(v.created_at).toLocaleString()}</code>
+      </div>
+      <div className="checks">
+        {[
+          ["Scan", v.scan],
+          ["Evaluation", v.evaluation],
+          ["Review", v.decision],
+        ].map(([k, value]) => (
+          <div key={k}>
+            {k} <Badge value={value} />
+          </div>
+        ))}
+      </div>
+      {v.reason && <p>{v.reason}</p>}
+      {current && !w.capabilities.evaluation && <ModelNotice />}
+      <div className="between">
+        <h3 className="row">
+          <FileCode />
+          Package files
+        </h3>
+        <select
+          aria-label="Inspect file"
+          value={file}
+          onChange={(e) => select(e.target.value)}
+        >
+          {Object.keys(v.files).map((path) => (
+            <option key={path}>{path}</option>
+          ))}
+        </select>
+      </div>
+      <pre>{v.files[file]}</pre>
+      <h3>Evaluation cases</h3>
+      {v.cases.map((c, i) => (
+        <div className="inset" key={i}>
+          <div className="between">
+            <small>Case {i + 1}</small>
+            <Badge
+              value={
+                v.case_results[i] === undefined
+                  ? "unreported"
+                  : v.case_results[i]
+                    ? "passed"
+                    : "failed"
+              }
+            />
+          </div>
+          <p>{c.input}</p>
+          <code>
+            Must contain {c.contains.map((t) => JSON.stringify(t)).join(", ")}
+          </code>
+        </div>
+      ))}
+      {current && (
+        <div className="row">
+          {w.user.is_admin && (
+            <>
+              {v.decision !== "approved" && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => act("approved")}
+                >
+                  <Check />
+                  Approve
+                </button>
+              )}
+              <button disabled={busy} onClick={() => act("rejected")}>
+                <X />
+                Reject
+              </button>
+            </>
+          )}
+          {[v.scan, v.evaluation].some((t) =>
+            ["unavailable", "failed", "error"].includes(t),
+          ) && (
+            <button disabled={busy} onClick={() => act()}>
+              Retry checks
+            </button>
+          )}
+        </div>
+      )}
+      {feedback}
+    </>
+  );
+}

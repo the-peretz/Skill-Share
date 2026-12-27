@@ -1,0 +1,383 @@
+import { useState } from "react";
+import { ArrowRight, FileUp, Play, Plus, Trash2 } from "lucide-react";
+import {
+  buildPackage,
+  type Skill,
+  type Inspection,
+  type Workspace,
+} from "./model";
+import { ModelNotice, ModelDisclosure, Options, Title, useAction } from "./ui";
+
+type Draft = { s: Skill; v: Inspection };
+export function Editor({
+  w,
+  base,
+  community,
+}: {
+  w: Workspace;
+  base?: Draft;
+  community?: boolean;
+}) {
+  const [files, setFiles] = useState(
+    base
+      ? Object.entries(base.v.files)
+          .sort(([a], [b]) =>
+            a === "SKILL.md" ? -1 : b === "SKILL.md" ? 1 : 0,
+          )
+          .map(([path, content]) => ({ path, content }))
+      : [{ path: "SKILL.md", content: "" }],
+  );
+  const [cases, setCases] = useState(
+    base
+      ? base.v.cases.map((c) => ({
+          input: c.input,
+          expected: c.contains.join("\n"),
+        }))
+      : [{ input: "", expected: "" }],
+  );
+  const { run, feedback, busy } = useAction();
+  const upload = useAction();
+  const { user } = w;
+  async function read(file: File, index: number) {
+    if (file.size > 262144) throw Error("Choose a text file up to 256 KiB.");
+    const content = new TextDecoder("utf-8", { fatal: true }).decode(
+      await file.arrayBuffer(),
+    );
+    setFiles((rows) =>
+      rows.map((f, i) =>
+        i === index ? { path: i ? file.name : "SKILL.md", content } : f,
+      ),
+    );
+  }
+  async function submit(data: FormData) {
+    const fields = Object.fromEntries(data);
+    if (base && fields.version === base.v.version)
+      throw Error("Choose a new version number.");
+    await w.request("/skills", {
+      ...fields,
+      team_id: base ? base.s.team_id : fields.team_id || null,
+      department_id: base ? base.s.department_id : fields.department_id || null,
+      ...buildPackage(files, cases),
+    });
+    location.hash = "skill/" + fields.slug;
+  }
+  return (
+    <>
+      <Title
+        title={
+          base ? "New version" : community ? "Community import" : "Submit skill"
+        }
+        description={
+          community
+            ? "Choose a local SKILL.md you have permission to share. Inspect the text before submitting it for review."
+            : "Each submission creates an immutable version for review."
+        }
+      />
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          run(() => submit(data));
+        }}
+      >
+        {community && (
+          <label className="panel">
+            <span className="row">
+              <FileUp />
+              Choose SKILL.md
+            </span>
+            <input
+              type="file"
+              accept=".md"
+              required
+              disabled={upload.busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) upload.run(() => read(file, 0));
+              }}
+            />
+            {upload.feedback}
+          </label>
+        )}
+        <section className="panel stack">
+          <h2>Skill details</h2>
+          <label>
+            Name
+            <input
+              required
+              name="name"
+              maxLength={100}
+              defaultValue={base?.s.name}
+              placeholder="Meeting summary"
+            />
+          </label>
+          <div className="pair">
+            <label>
+              Slug
+              <input
+                required
+                name="slug"
+                maxLength={64}
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                readOnly={!!base}
+                defaultValue={base?.s.slug}
+                placeholder="meeting-summary"
+              />
+            </label>
+            <label>
+              Version
+              <input
+                required
+                name="version"
+                pattern="[0-9]+\.[0-9]+\.[0-9]+"
+                defaultValue={base ? "" : "1.0.0"}
+                placeholder={base ? "Current " + base.v.version : ""}
+              />
+            </label>
+          </div>
+          <label>
+            Description
+            <textarea
+              required
+              name="description"
+              maxLength={4096}
+              defaultValue={base?.s.description}
+              rows={3}
+            />
+          </label>
+          <div className="pair">
+            <label>
+              Team
+              <select
+                name="team_id"
+                disabled={!!base}
+                defaultValue={base?.s.team_id ?? ""}
+              >
+                <option value="">All teams</option>
+                <Options
+                  groups={w.teams.filter(
+                    (t) => user.is_admin || user.team_ids.includes(t.id),
+                  )}
+                />
+              </select>
+            </label>
+            <label>
+              Department
+              <select
+                name="department_id"
+                disabled={!!base}
+                defaultValue={base?.s.department_id ?? ""}
+              >
+                <option value="">All departments</option>
+                <Options
+                  groups={w.departments.filter(
+                    (d) => user.is_admin || user.department_id === d.id,
+                  )}
+                />
+              </select>
+            </label>
+          </div>
+          <p>
+            Both restrictions apply. Visibility is fixed after the first
+            submission.
+          </p>
+        </section>
+        <section className="panel stack">
+          <div>
+            <h2>Package files</h2>
+            <p>Up to 64 UTF-8 files, 256 KiB each and 1 MiB total.</p>
+          </div>
+          {files.map((file, i) => {
+            function change(changes: Partial<typeof file>) {
+              setFiles(
+                files.map((f, index) =>
+                  index === i ? { ...f, ...changes } : f,
+                ),
+              );
+            }
+            return (
+              <div className="inset stack" key={i}>
+                <div className="between">
+                  {i === 0 ? (
+                    <code>SKILL.md</code>
+                  ) : (
+                    <label>
+                      File path
+                      <input
+                        required
+                        value={file.path}
+                        placeholder="references/example.txt"
+                        onChange={(e) => change({ path: e.target.value })}
+                      />
+                    </label>
+                  )}
+                  {i > 0 && (
+                    <button
+                      type="button"
+                      disabled={upload.busy}
+                      onClick={() =>
+                        setFiles(files.filter((_, index) => index !== i))
+                      }
+                    >
+                      <Trash2 />
+                      Remove file
+                    </button>
+                  )}
+                </div>
+                {(!community || i > 0) && (
+                  <input
+                    aria-label={"Upload " + (file.path || "supporting file")}
+                    type="file"
+                    disabled={upload.busy}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) upload.run(() => read(f, i));
+                      e.target.value = "";
+                    }}
+                  />
+                )}
+                <textarea
+                  required={i === 0}
+                  className="mono"
+                  aria-label={(file.path || "Supporting file") + " content"}
+                  placeholder="Write instructions for the model…"
+                  value={file.content}
+                  rows={i ? 4 : 9}
+                  onChange={(e) => change({ content: e.target.value })}
+                />
+              </div>
+            );
+          })}
+          {upload.feedback}
+          <button
+            type="button"
+            disabled={files.length >= 64}
+            onClick={() => setFiles([...files, { path: "", content: "" }])}
+          >
+            <Plus />
+            Add file
+          </button>
+        </section>
+        <section className="panel stack">
+          <div>
+            <h2>Evaluation cases</h2>
+            <p>All cases must pass before publication. Include up to eight.</p>
+          </div>
+          {cases.map((c, i) => {
+            function update(changes: Partial<typeof c>) {
+              setCases(
+                cases.map((row, index) =>
+                  index === i ? { ...row, ...changes } : row,
+                ),
+              );
+            }
+            return (
+              <div className="inset stack" key={i}>
+                <div className="between">
+                  <small>Case {i + 1}</small>
+                  {cases.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCases(cases.filter((_, index) => index !== i))
+                      }
+                    >
+                      Remove case
+                    </button>
+                  )}
+                </div>
+                <label>
+                  Input
+                  <textarea
+                    required
+                    maxLength={4096}
+                    value={c.input}
+                    rows={3}
+                    onChange={(e) => update({ input: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Expected phrases
+                  <textarea
+                    required
+                    value={c.expected}
+                    placeholder="One per line"
+                    rows={2}
+                    onChange={(e) => update({ expected: e.target.value })}
+                  />
+                  <span>Use up to 16 phrases of 100 characters each.</span>
+                </label>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            disabled={cases.length >= 8}
+            onClick={() => setCases([...cases, { input: "", expected: "" }])}
+          >
+            <Plus />
+            Add case
+          </button>
+        </section>
+        {!w.capabilities.evaluation && <ModelNotice />}
+        <ModelDisclosure />
+        {feedback}
+        <button disabled={busy || upload.busy} className="primary">
+          Submit for review
+          <ArrowRight />
+        </button>
+      </form>
+    </>
+  );
+}
+export function Playground({ w }: { w: Workspace }) {
+  const [output, set] = useState("");
+  const { run, feedback, busy } = useAction();
+  return (
+    <>
+      <Title
+        title="Playground"
+        description="Try instructions against the configured model without publishing a skill."
+      />
+      <form
+        className="stack panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = Object.fromEntries(new FormData(e.currentTarget));
+          set("");
+          run(async () =>
+            set(
+              (await w.request<{ output: string }>("/playground", data)).output,
+            ),
+          );
+        }}
+      >
+        {!w.capabilities.playground && <ModelNotice />}
+        <label>
+          Instructions
+          <textarea name="instruction" rows={7} maxLength={4096} required />
+        </label>
+        <label>
+          Input
+          <textarea name="input" rows={4} maxLength={4096} required />
+        </label>
+        <ModelDisclosure />
+        {feedback}
+        <button
+          disabled={!w.capabilities.playground || busy}
+          className="primary"
+        >
+          <Play />
+          {busy ? "Running…" : "Run prompt"}
+        </button>
+        {output && (
+          <>
+            <h3>Output</h3>
+            <pre>{output}</pre>
+          </>
+        )}
+      </form>
+    </>
+  );
+}

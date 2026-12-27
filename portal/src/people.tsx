@@ -1,0 +1,389 @@
+import { useState } from "react";
+import { Check, Plus } from "lucide-react";
+import type { User, Workspace } from "./model";
+import { Options, Refresh, Resource, Title, useAction } from "./ui";
+type Props = { w: Workspace };
+export function Account({ w }: { w: Workspace }) {
+  const u = w.user;
+  return (
+    <>
+      <Title title="My account" description={u.email} />
+      <section className="panel stack">
+        <h2>{u.name}</h2>
+        <strong>{u.is_admin ? "Administrator" : "Member"}</strong>
+        <p>
+          Department ·{" "}
+          {w.departments.find((d) => d.id === u.department_id)?.name ||
+            "Unassigned"}
+        </p>
+        <p>
+          Teams ·{" "}
+          {w.teams
+            .filter((t) => u.team_ids.includes(t.id))
+            .map((t) => t.name)
+            .join(", ") || "Unassigned"}
+        </p>
+        <a className="button" href="#device">
+          Authorize device
+        </a>
+        <button onClick={w.logout}>Sign out</button>
+      </section>
+    </>
+  );
+}
+export function Device({ w }: Props) {
+  const [done, set] = useState(false),
+    [client, choose] = useState("cli"),
+    [code, enter] = useState("");
+  const { run, feedback, busy } = useAction();
+  return (
+    <>
+      <Title
+        title="Authorize device"
+        description="Grant read-only access to released skills visible to your account."
+      />
+      {done ? (
+        <section className="panel stack">
+          <h2>Device authorized</h2>
+          <p>
+            Return to your {client.toUpperCase()} client to finish signing in.
+          </p>
+          <button
+            onClick={() => {
+              enter("");
+              set(false);
+            }}
+          >
+            Authorize another device
+          </button>
+        </section>
+      ) : (
+        <form
+          className="panel stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(async () => {
+              await w.request("/device/approve", {
+                user_code: code.trim(),
+                audience: client,
+              });
+              set(true);
+            });
+          }}
+        >
+          <label>
+            Client
+            <select
+              disabled={busy}
+              value={client}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="cli">CLI</option>
+              <option value="mcp">MCP</option>
+            </select>
+          </label>
+          <label>
+            Device code
+            <input
+              className="mono"
+              required
+              autoComplete="off"
+              disabled={busy}
+              value={code}
+              onChange={(e) => enter(e.target.value)}
+            />
+          </label>
+          <label className="row" key={client + code}>
+            <input required type="checkbox" />I started this{" "}
+            {client.toUpperCase()} login and verified the code on my device.
+          </label>
+          {feedback}
+          <button disabled={busy} className="primary">
+            <Check />
+            Authorize {client.toUpperCase()}
+          </button>
+        </form>
+      )}
+    </>
+  );
+}
+function GroupForm({
+  w,
+  kind,
+}: {
+  w: Workspace;
+  kind: "teams" | "departments";
+}) {
+  const { run, busy, feedback } = useAction();
+  const title = kind === "teams" ? "team" : "department";
+  return (
+    <form
+      className="panel stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const name = new FormData(e.currentTarget).get("name");
+        run(async () => {
+          await w.request("/" + kind, { name });
+          w.refresh();
+        });
+      }}
+    >
+      <h3>{kind === "teams" ? "Teams" : "Departments"}</h3>
+      <p>{w[kind].map((g) => g.name).join(" · ") || "None yet"}</p>
+      <label>
+        New {title} name
+        <input required name="name" maxLength={100} />
+      </label>
+      {feedback}
+      <button disabled={busy}>
+        <Plus />
+        Add {title}
+      </button>
+    </form>
+  );
+}
+function Member({
+  w,
+  user,
+  close,
+}: Props & { user?: User; close: () => void }) {
+  const { run, busy, feedback } = useAction();
+  const self = user?.id === w.user.id;
+  async function submit(data: FormData) {
+    const fields = {
+      name: data.get("name"),
+      email: data.get("email"),
+      department_id: data.get("department_id") || null,
+      team_ids: data.getAll("team_ids"),
+      active: self || data.has("active"),
+      is_admin: self || data.has("is_admin"),
+      ...(data.get("password") ? { password: data.get("password") } : {}),
+    };
+    if (user) {
+      const changes = Object.fromEntries(
+        Object.entries(fields).filter(
+          ([key, value]) =>
+            JSON.stringify(user[key as keyof User]) !== JSON.stringify(value),
+        ),
+      );
+      if (!Object.keys(changes).length) throw Error("No changes to save.");
+      await w.request("/users/" + user.id, changes, "PATCH");
+    } else await w.request("/users", fields);
+    if (self) w.logout();
+    else w.refresh();
+  }
+  return (
+    <form
+      className="panel stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        run(() => submit(data));
+      }}
+    >
+      <h2>{user ? "Edit account" : "Create account"}</h2>
+      <div className="pair">
+        <label>
+          Name
+          <input
+            name="name"
+            required
+            defaultValue={user?.name}
+            maxLength={100}
+          />
+        </label>
+        <label>
+          Email
+          <input
+            name="email"
+            required
+            type="email"
+            defaultValue={user?.email}
+          />
+        </label>
+      </div>
+      <label>
+        {user ? "Reset password (optional)" : "Password"}
+        <input
+          type="password"
+          name="password"
+          autoComplete="new-password"
+          minLength={12}
+          maxLength={256}
+          required={!user}
+        />
+        <span>At least 12 characters</span>
+      </label>
+      <label>
+        Department
+        <select name="department_id" defaultValue={user?.department_id ?? ""}>
+          <option value="">Unassigned</option>
+          <Options groups={w.departments} />
+        </select>
+      </label>
+      <h3>Teams</h3>
+      <div className="row">
+        {w.teams.length
+          ? w.teams.map((t) => (
+              <label className="row" key={t.id}>
+                <input
+                  type="checkbox"
+                  name="team_ids"
+                  value={t.id}
+                  defaultChecked={user?.team_ids.includes(t.id)}
+                />
+                {t.name}
+              </label>
+            ))
+          : "No teams created yet."}
+      </div>
+      <h3>Permissions</h3>
+      <div className="row">
+        <label className="row">
+          <input
+            type="checkbox"
+            name="active"
+            disabled={self}
+            defaultChecked={user?.active ?? true}
+          />
+          Active
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            name="is_admin"
+            disabled={self}
+            defaultChecked={user?.is_admin}
+          />
+          Administrator
+        </label>
+      </div>
+      {user && (
+        <p>
+          Saving changes signs {self ? "you" : "this user"} out of all sessions.
+        </p>
+      )}
+      {feedback}
+      <div className="row">
+        <button disabled={busy} className="primary">
+          {user ? "Save changes" : "Create account"}
+        </button>
+        <button type="button" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+export function Admin({ w }: Props) {
+  const [editing, set] = useState<User | "new">();
+  return (
+    <>
+      <Title
+        title="Administration"
+        description="Manage local accounts, teams and departments."
+      >
+        {!editing && (
+          <button className="primary" onClick={() => set("new")}>
+            <Plus />
+            New account
+          </button>
+        )}
+      </Title>
+      {editing ? (
+        <Member
+          w={w}
+          user={editing === "new" ? undefined : editing}
+          close={() => set(undefined)}
+        />
+      ) : (
+        <div className="stack">
+          <section className="panel">
+            <h2>Accounts</h2>
+            <Resource load={() => w.request<User[]>("/users")}>
+              {(users) =>
+                users.map((u) => (
+                  <div key={u.id} className="between line">
+                    <div>
+                      <strong>{u.name}</strong>
+                      <p>{u.email}</p>
+                    </div>
+                    <div className="row">
+                      <code>
+                        {u.active
+                          ? u.is_admin
+                            ? "Administrator"
+                            : "Member"
+                          : "Disabled"}
+                      </code>
+                      <button
+                        aria-label={"Edit " + u.name}
+                        onClick={() => set(u)}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                ))
+              }
+            </Resource>
+          </section>
+          <div className="pair">
+            <GroupForm w={w} kind="teams" />
+            <GroupForm w={w} kind="departments" />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+type Event = {
+  id: string;
+  action: string;
+  detail: string;
+  created_at: string;
+  user_id: string | null;
+};
+export function Audit({ w }: Props) {
+  return (
+    <>
+      <Title
+        title="Audit log"
+        description="Up to 500 recent events, newest first."
+      >
+        <Refresh refresh={w.refresh} />
+      </Title>
+      <Resource
+        load={() =>
+          Promise.all([
+            w.request<Event[]>("/audit"),
+            w.request<User[]>("/users"),
+          ])
+        }
+      >
+        {([events, users]) => (
+          <section className="panel">
+            {events.length ? (
+              events.map((e) => (
+                <div className="line" key={e.id}>
+                  <div className="between">
+                    <strong>{e.action}</strong>
+                    <code>{new Date(e.created_at).toLocaleString()}</code>
+                  </div>
+                  <p>
+                    {users.find((u) => u.id === e.user_id)?.email ||
+                      e.user_id ||
+                      "System"}{" "}
+                    · {e.detail}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p>No events recorded yet.</p>
+            )}
+          </section>
+        )}
+      </Resource>
+    </>
+  );
+}

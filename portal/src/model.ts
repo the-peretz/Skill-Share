@@ -1,0 +1,144 @@
+export interface Group {
+  id: string;
+  name: string;
+}
+export interface User extends Group {
+  email: string;
+  is_admin: boolean;
+  active: boolean;
+  team_ids: string[];
+  department_id: string | null;
+}
+export interface Session {
+  token: string;
+  user: User;
+}
+export interface Version {
+  id: string;
+  version: string;
+  status: string;
+  scan: string;
+  evaluation: string;
+  decision: string;
+  reason: string;
+  case_results: boolean[];
+  created_at: string;
+}
+export interface Inspection extends Version {
+  files: Record<string, string>;
+  cases: { input: string; contains: string[] }[];
+}
+export interface Skill {
+  slug: string;
+  name: string;
+  description: string;
+  owner_id: string;
+  team_id: string | null;
+  department_id: string | null;
+  latest: Version;
+  released: Version | null;
+  install_count?: number;
+}
+export interface Detail extends Skill {
+  versions: Version[];
+}
+export interface Workspace {
+  teams: Group[];
+  departments: Group[];
+  user: User;
+  capabilities: { evaluation: boolean; playground: boolean };
+  request: ReturnType<typeof api>;
+  refresh: () => void;
+  logout: () => void;
+}
+export function api(token = "", expire: () => void = () => {}) {
+  return async function request<T = unknown>(
+    path: string,
+    body?: unknown,
+    method = body === undefined ? "GET" : "POST",
+    expectedArchive?: string,
+  ): Promise<T> {
+    const response = await fetch("/api" + path, {
+      method,
+      headers: {
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: JSON.stringify(body),
+      redirect: "error",
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      if (response.status === 401 && token) expire();
+      const detail = (await response.json().catch(() => ({}))).detail;
+      const message = Array.isArray(detail)
+        ? detail
+            .map((item) =>
+              [item.loc?.slice(1).join("."), item.msg]
+                .filter(Boolean)
+                .join(" · "),
+            )
+            .join(", ")
+        : detail;
+      throw Error(
+        message ||
+          (response.status === 403
+            ? "Permission denied"
+            : "Request failed (" + response.status + ")"),
+      );
+    }
+    if (expectedArchive) {
+      if (
+        response.headers.get("content-type") !== "application/zip" ||
+        response.headers.get("content-disposition") !==
+          `attachment; filename="${expectedArchive}"`
+      ) {
+        throw Error(
+          "The download does not match this release. Refresh the page and try again.",
+        );
+      }
+      return (await response.blob()) as T;
+    }
+    return await response.json();
+  };
+}
+export function filterSkills(
+  skills: Skill[],
+  query: string,
+  team: string,
+  status: string,
+) {
+  const term = query.trim().toLowerCase();
+  return skills.filter(
+    (s) =>
+      (!team || (team === "global" ? !s.team_id : s.team_id === team)) &&
+      (!status ||
+        (status === "released" ? s.released : s.latest.status === status)) &&
+      [s.name, s.slug, s.description].some((v) =>
+        v.toLowerCase().includes(term),
+      ),
+  );
+}
+export function buildPackage(
+  files: { path: string; content: string }[],
+  cases: { input: string; expected: string }[],
+) {
+  const seen = new Set<string>();
+  for (const file of files) {
+    const path = file.path.toLowerCase();
+    if (seen.has(path)) throw Error("Duplicate file path " + file.path);
+    seen.add(path);
+  }
+  return {
+    files: Object.fromEntries(files.map((f) => [f.path, f.content])),
+    cases: cases.map(({ input, expected }) => {
+      const contains = expected
+        .split("\n")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (!contains.length)
+        throw Error("Enter at least one expected phrase per case.");
+      return { input, contains };
+    }),
+  };
+}
