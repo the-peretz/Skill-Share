@@ -23,7 +23,7 @@ def compose(*args, timeout=30):
            if k in ("HOME", "PATH", "TMPDIR", "XDG_RUNTIME_DIR") or k.startswith("DOCKER_")}
     if STACK == ROOT / "deployment/compose.yaml":
         # deployment_smoke explicitly supplies fixture values for interpolation.
-        env.update({k: os.environ[k] for k in ("DATABASE_URL", "PUBLIC_ORIGIN")})
+        env.update({k: os.environ[k] for k in ("DATABASE_URL_FILE", "MIGRATION_DATABASE_URL_FILE", "PUBLIC_ORIGIN")})
     env.update(API_PORT="0", WEB_PORT="0", COMPOSE_PARALLEL_LIMIT="1")
     result = subprocess.run(
         ["docker", "compose", "--env-file", os.devnull, "-f", str(STACK), "-p", PROJECT, *args],
@@ -72,8 +72,38 @@ def main():
     try:
         compose("up", "--build", "--wait", "--wait-timeout", "60", timeout=300)
         check_ready()
+        compose("exec", "-T", "api", "python", "-c", """
+import asyncio
+import asyncpg
+from database import engine
+from sqlalchemy import text
+
+async def check():
+    async with engine.connect() as connection:
+        assert await connection.scalar(text("SELECT current_user")) == "skillshare_owner"
+        assert not await connection.scalar(text(
+            "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls "
+            "OR pg_has_role('postgres', 'MEMBER') FROM pg_roles WHERE rolname=current_user"))
+    for user, database in (("postgres", "skillshare"), ("skillshare_owner", "postgres")):
+        try:
+            await asyncpg.connect(host="/var/run/postgresql", user=user, database=database, timeout=3)
+        except asyncpg.InvalidAuthorizationSpecificationError:
+            continue
+        raise AssertionError("peer authentication did not restrict access")
+
+asyncio.run(check())
+""")
         query = "SELECT id FROM installation"
         installation = UUID(sql(query))
+        # Reproduce the previous dedicated volume: postgres owns every table
+        # and the application role has never been provisioned.
+        compose("stop", "api")
+        sql("REASSIGN OWNED BY skillshare_owner TO postgres; "
+            "DROP OWNED BY skillshare_owner; DROP ROLE skillshare_owner")
+        assert sql("SELECT tableowner FROM pg_tables WHERE tablename='installation'") == "postgres"
+        compose("exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
+                "-d", "skillshare", "-f", "/docker-entrypoint-initdb.d/bootstrap.sql")
+        assert sql("SELECT tableowner FROM pg_tables WHERE tablename='installation'") == "skillshare_owner"
         compose("down")
         compose("up", "--wait", "--wait-timeout", "60", timeout=90)
         origin = check_ready()

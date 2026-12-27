@@ -1,9 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from asyncpg import PostgresError
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -11,7 +8,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import engine
+from database import engine, external
+from schema import check_role, head, migrate
 import identity
 import gateway
 import connectors
@@ -23,22 +21,18 @@ import federation
 import scim
 
 
-config = Config()
-config.set_main_option("script_location", "migrations")
-head = ScriptDirectory.from_config(config).get_current_head()
-
-
-def migrate(connection):
-    config.attributes["connection"] = connection
-    command.upgrade(config, "head")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     connectors.configure()
     federation.configure()
     async with asyncio.timeout(20), engine.begin() as connection:
-        await connection.run_sync(migrate)
+        if external:
+            await check_role(connection, "skillshare_runtime")
+            revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
+            if revision != head:
+                raise RuntimeError("Run database migrations before starting the API")
+        else:
+            await connection.run_sync(migrate)
         await gateway.configure(connection)
     tasks = [asyncio.create_task(work()) for work in (worker.run, connectors.run)]
     try:

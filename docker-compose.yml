@@ -1,12 +1,10 @@
 services:
   db:
-    image: postgres:16
+    build: ./deployment/postgres
     network_mode: none
-    command: ["postgres", "-c", "listen_addresses="]
     environment:
       POSTGRES_DB: skillshare
-      POSTGRES_HOST_AUTH_METHOD: trust
-      POSTGRES_INITDB_ARGS: --auth-local=trust --auth-host=reject
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=reject
     volumes:
       - data:/var/lib/postgresql/data
       - socket:/var/run/postgresql
@@ -21,6 +19,8 @@ services:
     read_only: true
     networks: [checks]
   api:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks: [default, checks]
     environment:
       GITHUB_IMPORT_ENABLED: ${GITHUB_IMPORT_ENABLED:-}

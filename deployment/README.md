@@ -1,13 +1,28 @@
 # Deploy with external PostgreSQL
 
-Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`. Keep one API instance during startup migrations. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
+Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`. Stop API writers during upgrades. Compose runs a one-shot migration before starting the API. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
 
-Create a dedicated PostgreSQL database and password-authenticated schema owner with migration privileges. Use the server's certificate hostname. The API verifies the certificate chain and hostname using system roots. For a private CA, add a read-only bind mount of the PEM file to the API in a Compose override and set `DATABASE_CA_FILE` to its path **inside** the container. A blank URL or query options such as `sslmode=disable` fail startup. Only the default local stack omits the URL to use a Unix socket.
+## Provision PostgreSQL
 
-Keep settings in a private file outside the repository, for example `/etc/skill-share/production.env` with mode 0600. Replace the placeholders and percent-encode special characters in credentials.
+Use a dedicated PostgreSQL database named `skillshare` with a dedicated `public` schema. Keep database ownership with a DBA. Restrict network access to the application host, require TLS and SCRAM and prevent both application roles from connecting to unrelated databases via server policy. Use the server's certificate hostname. Both clients verify the certificate chain and hostname using system roots. For a private CA, bind mount its PEM read-only into **both** `migrate` and `api` in an override and set `DATABASE_CA_FILE` to the same in-container path. URL query options such as `sslmode=disable` fail startup.
+
+Run [bootstrap.sql](bootstrap.sql) once as the DBA from the repository root, with psql configured for the target server using verified TLS. Set distinct random passwords at the prompts and store them in your secret manager.
+
+```sh
+psql -X -d skillshare -v ON_ERROR_STOP=1 -f deployment/bootstrap.sql
+psql -X -d skillshare -c '\password skillshare_owner'
+psql -X -d skillshare -c '\password skillshare_runtime'
+```
+
+For an **existing external installation**, first stop writers, take a coordinated backup and rehearse on a copy. Verify that the old login owns only application tables in this public schema. Add `-v legacy_owner=old_login` to the bootstrap command, substituting its actual role name. This transfers its public tables and owned identity sequences in the same transaction. Verify ownership and retire the old dedicated login and credentials. If the old login already uses one of the new names, rename it first as DBA. Keep the previous credentials for rollback in protected storage. Never run this bootstrap on a shared schema.
+
+The `migrate` service receives only the `skillshare_owner` URL. It upgrades the schema, grants runtime data access and leaves the revision table read-only for the API. The API receives only the `skillshare_runtime` URL and checks the role and schema revision before serving. Never grant runtime membership in other roles. The API should have no schema creation privileges. Keep the migration secret unavailable to running services.
+
+Store each URL on one line in its own file outside the checkout, percent-encoding special characters in credentials. For example, use `postgresql://skillshare_runtime:REPLACE_ME@db.example.invalid:5432/skillshare` and a separate URL for `skillshare_owner`. Restrict the parent directory to the operator. Compose file secrets are bind mounts, so ensure container UID 10001 can read the files (for example via a scoped ACL). Never give other host users access. Replace the old inline `DATABASE_URL` with these **host file paths** in a private file such as `/etc/skill-share/production.env` with mode 0600.
 
 ```dotenv
-DATABASE_URL=postgresql://skillshare:REPLACE_ME@db.example.invalid:5432/skillshare
+DATABASE_URL_FILE=/etc/skill-share/runtime.url
+MIGRATION_DATABASE_URL_FILE=/etc/skill-share/migration.url
 PUBLIC_ORIGIN=https://skills.example.invalid
 PACKAGE_STORAGE=local
 ```

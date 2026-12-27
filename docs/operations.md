@@ -1,12 +1,12 @@
 # Local operations
 
-The default stack is for one trusted host. Keep the database socket volume private. The API runs migrations before serving traffic. Readiness requires PostgreSQL, the expected schema revision and the installation record. A healthy API alone does not certify the model or scanner.
+The default stack is for one trusted host. Keep the database socket volume private. PostgreSQL has no TCP listener. Peer authentication maps API UID 10001 to `skillshare_owner` for the `skillshare` database. It can create and change application tables. Only root and postgres in the trusted database container are mapped to the postgres administrator. Anyone who controls Docker can impersonate these UIDs. The API runs migrations before serving traffic. Readiness requires PostgreSQL, the expected schema revision and the installation record. A healthy API alone does not certify the model or scanner.
 
 ## Backup
 
 Use a private directory outside the checkout. Back up the database and files from the same point in time. The example assumes the bundled PostgreSQL service and local package storage. With remote storage, retain a matching object-store snapshot instead. Record the Git revision and keep operator configuration in a separate secrets store.
 
-The database dump includes the encrypted portal gateway settings. If you configured a gateway, separately back up the matching Fernet key in your secret manager. For the default API-only `gateway` volume, take an encrypted snapshot of the volume while the API is stopped. For `MODEL_ENCRYPTION_KEY_FILE`, retain the matching secret version. Record which key goes with each backup. The commands below cover only the database and packages.
+The database dump includes the encrypted portal gateway settings. If you configured a gateway, separately back up the matching Fernet key in your secret manager. For the default API-only `gateway` volume, take an encrypted snapshot of the volume while the API is stopped. For `MODEL_ENCRYPTION_KEY_FILE`, retain the matching secret version. Record which key goes with each backup. The commands below cover only the database and packages. To export the default key separately when configured, run `docker compose cp api:/gateway/master.key /secure/staging/master.key` while the API is stopped, using a private encrypted staging directory. Import it into protected secret storage and remove the staged copy. Never commit the key or store it alongside the database dump.
 
 ```sh
 set -eu
@@ -46,8 +46,8 @@ export MODEL_ENCRYPTION_KEY_FILE='' MODEL_ALLOWED_BASE_URLS='' MODEL_BASE_URL=''
 export SLACK_WEBHOOK_URL='' GITHUB_SYNC_TOKEN='' SCIM_TOKEN='' OIDC_CLIENT_SECRET=''
 export COMPOSE_PROJECT_NAME="restore-$(date +%s)"
 export API_PORT=18000 WEB_PORT=13000
-docker compose up -d --wait db
-docker compose exec -T db pg_restore -U postgres --exit-on-error --single-transaction -d skillshare < "$backup/database.dump"
+docker compose up -d --build --wait db
+docker compose exec -T db pg_restore -U postgres --no-owner --no-acl --role=skillshare_owner --exit-on-error --single-transaction -d skillshare < "$backup/database.dump"
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d skillshare \
   -c 'TRUNCATE sessions, devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL, gateway_ciphertext=NULL;'
 docker compose run --build --rm --no-deps -T api python -c 'import sys,tarfile
@@ -57,6 +57,26 @@ docker compose up -d --build --wait
 ```
 
 Use http://127.0.0.1:13000 and keep outbound integrations disabled during rehearsal. Check that a fresh sign-in works, the expected users and audit events are present and several packages download with matching hashes. Confirm the original installation ID, then stop the restore project. Run `docker compose down` in the dedicated shell, then exit that shell before operating the original installation.
+
+The restore command assigns tables and identity sequences to the application role even with a legacy dump. For a real recovery, omit the rehearsal-only SQL that clears credentials and gateway settings. Restore the matching key before starting the API. To use a key from your secret manager, mount its file read-only in an API override, set `MODEL_ENCRYPTION_KEY_FILE` to that container path and ensure UID 10001 can read it. Use the same override for subsequent starts.
+
+## Upgrade from a bundled postgres-superuser installation
+
+Back up the old installation before switching revisions. Keep the same Compose project name and named volumes. Stop the old API first. The new database image enforces peer authentication even for existing data volumes. PostgreSQL runs initialization scripts automatically only for empty data directories.
+
+```sh
+docker compose stop api
+docker compose up -d --build --wait db
+docker compose exec -T db psql -U postgres -d skillshare -Atc "SELECT rolname FROM pg_roles WHERE rolname='skillshare_owner'"
+```
+
+If the query succeeds and returns **no row**, run this once on the dedicated legacy database. It creates the application role and transfers the existing postgres-owned public tables and their identity sequences without deleting data. Skip the command when the role already exists.
+
+```sh
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d skillshare -f /docker-entrypoint-initdb.d/bootstrap.sql
+```
+
+Continue with the normal upgrade below. Never use `down --volumes` to upgrade.
 
 ## Upgrade
 

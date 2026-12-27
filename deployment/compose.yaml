@@ -3,11 +3,19 @@ services:
     extends:
       file: ../docker-compose.yml
       service: scanner
+  migrate:
+    build: ../backend
+    command: ["python", "-m", "schema"]
+    environment:
+      DATABASE_URL_FILE: /run/secrets/migration_url
+      DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
+    secrets: [migration_url]
   api:
+    secrets: [runtime_url]
     build: ../backend
     networks: [default, checks]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?Set a PostgreSQL URL}
+      DATABASE_URL_FILE: /run/secrets/runtime_url
       DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
       GITHUB_IMPORT_ENABLED: ${GITHUB_IMPORT_ENABLED:-}
       GITHUB_SYNC_ENABLED: ${GITHUB_SYNC_ENABLED:-}
@@ -34,6 +42,8 @@ services:
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       scanner:
         condition: service_started
     volumes:
@@ -56,3 +66,9 @@ networks:
 volumes:
   gateway:
   packages:
+
+secrets:
+  runtime_url:
+    file: ${DATABASE_URL_FILE:?Set the runtime PostgreSQL URL file}
+  migration_url:
+    file: ${MIGRATION_DATABASE_URL_FILE:?Set the migration PostgreSQL URL file}

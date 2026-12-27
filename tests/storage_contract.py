@@ -54,15 +54,28 @@ import database
 
 for url in ("", "sqlite:///test", "postgresql://user:secret@host/db?ssl=disable",
             "postgresql://user:secret@/db", "postgresql://user:secret@host:bad/db"):
-    with patch.dict(os.environ, {"DATABASE_URL": url}), case.assertRaises(ValueError) as failure:
+    with patch.dict(os.environ, {"DATABASE_URL": url}, clear=True), case.assertRaises(ValueError) as failure:
         database.settings()
     assert "secret" not in str(failure.exception)
+with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user:secret@host/db"}), case.assertRaises(ValueError):
+    database.settings()
+assert not os.path.exists("/run/secrets/migration_url")
 print("Storage and configuration checks passed")
 
 
 async def check_tls():
     from sqlalchemy import text
     async with database.engine.connect() as connection:
+        assert await connection.scalar(text("SELECT current_user")) == "skillshare_runtime"
+        assert not await connection.scalar(text("""
+            SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                OR pg_has_role('skillshare_owner', 'MEMBER')
+                OR has_schema_privilege('public', 'CREATE')
+                OR has_table_privilege('alembic_version', 'UPDATE')
+                OR has_table_privilege('installation', 'TRUNCATE')
+            FROM pg_roles WHERE rolname=current_user
+        """))
+        await connection.execute(text("UPDATE installation SET initialized=initialized"))
         assert await connection.scalar(text("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"))
 
 
