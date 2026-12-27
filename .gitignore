@@ -19,3 +19,4 @@ dist/
 *.tfvars
 *.egg-info/
 coverage/
+compose.model.yaml
