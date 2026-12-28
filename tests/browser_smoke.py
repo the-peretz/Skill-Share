@@ -245,9 +245,13 @@ def journey(page, secret):
     assert "Changed name" in pending.inner_text() and "1.1.0" in pending.inner_text()
     assert button("30 days").get_attribute("aria-pressed") == "true"
     for days in (90, 7):
+        period = button(f"{days} days")
         with page.expect_response(f"**/api/access/analytics?days={days}"):
-            button(f"{days} days").click()
-        page.get_by_text("Daily values", exact=True).click()
+            period.press("Space")
+        daily_values = page.get_by_text("Daily values", exact=True)
+        daily_values.wait_for()
+        assert period.evaluate("button => document.activeElement === button")
+        daily_values.click()
         assert page.locator("main tbody tr").count() == days
         releases = page.locator("main tbody td:last-child").all_text_contents()
         assert sum(map(int, releases)) == 1

@@ -201,6 +201,18 @@ export function Analytics({ w }: { w: Workspace }) {
   return (
     <div className="analytics">
       <Title title="Analytics">
+        <small id="activity-period">Activity period</small>
+        <div className="row" role="group" aria-labelledby="activity-period">
+          {[7, 30, 90].map((n) => (
+            <button
+              key={n}
+              aria-pressed={days === n}
+              onClick={() => setDays(n)}
+            >
+              {n} days
+            </button>
+          ))}
+        </div>
         <Refresh refresh={() => refresh((n) => n + 1)} />
       </Title>
       <Resource
@@ -211,20 +223,7 @@ export function Analytics({ w }: { w: Workspace }) {
           <div className="stack">
             <Snapshot report={report} />
             <section className="panel">
-              <div className="between">
-                <h2>Activity</h2>
-                <div className="row" role="group" aria-label="Activity period">
-                  {[7, 30, 90].map((n) => (
-                    <button
-                      key={n}
-                      aria-pressed={report.days === n}
-                      onClick={() => setDays(n)}
-                    >
-                      {n} days
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <h2>Activity</h2>
               <dl>
                 <div>
                   <dt className="users">Active users</dt>
