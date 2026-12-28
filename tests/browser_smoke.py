@@ -451,8 +451,27 @@ def journey(page, secret):
     button("Clear filters").click()
     assert updates.get_attribute("aria-pressed") == "false"
     updates.click()
+
+    def stale_detail(route):
+        response = route.fetch()
+        detail = response.json()
+        detail["released"] = next(v for v in detail["versions"] if v["version"] == "1.0.0")
+        route.fulfill(response=response, json=detail)
+
+    detail_path = "**/api/skills/meeting-summary"
+    page.route(detail_path, stale_detail, times=1)
     card.click()
-    with page.expect_download() as download:
+    page.get_by_role("heading", name="v1.0.0", exact=True).wait_for()
+    with page.expect_response(detail_path + "/download?expected_release=*") as stale:
+        button("Download ZIP").click()
+    assert stale.value.status == 409
+    page.get_by_text("The release changed. Refresh the page and try again.", exact=True).wait_for()
+    with page.expect_response(detail_path) as refreshed:
+        button("Refresh").click()
+    release_id = refreshed.value.json()["released"]["id"]
+    page.get_by_role("heading", name="v1.2.0", exact=True).wait_for()
+    download_path = detail_path + "/download?expected_release=" + release_id
+    with page.expect_request(download_path), page.expect_download() as download:
         button("Download ZIP").click()
     assert download.value.suggested_filename == "meeting-summary-1.2.0.zip"
     installs.click()

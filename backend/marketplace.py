@@ -192,8 +192,10 @@ async def package(version_id):
     return row.manifest, files, row.cases
 
 
-async def read_release(user, slug):
+async def read_release(user, slug, expected_release: UUID | None = None):
     version = await visible_version(user, slug)
+    if expected_release is not None and str(expected_release) != version["id"]:
+        raise HTTPException(409, "The release changed. Refresh the page and try again.")
     hashes, files, _ = await package(version["id"])
     return {"slug": slug, "version": version["version"], "files": hashes}, files
 
@@ -230,8 +232,9 @@ async def manifest(slug: str, user=Depends(identity.current_user)):
 
 
 @router.get("/skills/{slug}/download")
-async def download(slug: str, user=Depends(identity.current_user), auth=Depends(identity.authenticated)):
-    meta, files = await read_release(user, slug)
+async def download(slug: str, expected_release: UUID | None = None,
+                   user=Depends(identity.current_user), auth=Depends(identity.authenticated)):
+    meta, files = await read_release(user, slug, expected_release)
     buffer = BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
         for path, content in files.items():

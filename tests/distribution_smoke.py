@@ -15,6 +15,7 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.request import Request
+from zipfile import ZipFile
 
 from runtime_smoke import PROJECT, ROOT, HTTP, check_ready, compose, shutdown, sql
 
@@ -142,7 +143,9 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
             assert response.status == status, (path, response.status, status)
             if status == 202:
                 return
-            return response.read() if status == 200 and path.endswith(".tgz") else json.load(response)
+            if status == 200 and (path.endswith(".tgz") or response.headers.get_content_type() == "application/zip"):
+                return response.read()
+            return json.load(response)
 
     token = compose("exec", "-T", "api", "python", "-m", "identity")
     admin = call("/api/setup", body=dict(name="Admin", email="admin@example.org",
@@ -275,6 +278,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert call("/api/installs", admin)[0]["install_count"] == 1
     assert not call("/api/installs", other)
     assert call("/api/installs", admin)[0]["update_from"] is None
+    previous_release = call("/api/skills/summary", admin)["released"]["id"]
     files["notes/data"] = "new"
     submit("1.0.1")
     submit("1.0.2", False)
@@ -287,6 +291,8 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert pending == dict(slug="summary", name="Summary", version="1.0.2")
     call("/api/installs/summary", extra_token, method="PUT")
     assert call("/api/installs", extra_token)[0]["update_from"] is None
+    download = "/api/skills/summary/download"
+    call(download + "?expected_release=" + previous_release, admin, status=409)
     assert call("/api/installs", admin)[0]["update_from"] == "1.0.0"
     assert call("/api/installs", other) == []
     call("/api/installs/summary", extra_token, method="DELETE")
@@ -304,6 +310,10 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     cli("sync")
     assert target.read_text() == "new"
     assert call("/api/installs", admin)[0]["update_from"] is None
+    current_release = call("/api/skills/summary", admin)["released"]["id"]
+    for path in (download + "?expected_release=" + current_release, download):
+        with ZipFile(BytesIO(call(path, admin))) as archive:
+            assert archive.read("notes/data") == b"new"
     cli("uninstall", "summary")
     assert not target.exists() and call("/api/installs", admin) == []
     manifest = call(reg + "/manifest", bearer)

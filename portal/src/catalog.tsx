@@ -329,7 +329,10 @@ function Release({ w, s }: { w: Workspace; s: Skill }) {
     if (!released) return;
     const filename = slug + "-" + released.version + ".zip";
     const blob = await w.request<Blob>(
-      "/skills/" + slug + "/download",
+      "/skills/" +
+        slug +
+        "/download?expected_release=" +
+        encodeURIComponent(released.id),
       undefined,
       "GET",
       filename,
