@@ -23,7 +23,7 @@ The web port defaults to 3000 and the direct API port to 8000. Set `WEB_PORT` or
 
 ## Deploy on AWS
 
-For a **new AWS installation**, use the [v0.3.1 source ZIP](https://github.com/the-peretz/Skill-Share/releases/download/v0.3.1/Skill-Share-0.3.1-source.zip) or clone the repository. Skip the local Compose steps above if you only want to deploy on AWS.
+For a **new AWS installation**, use the [v0.4.0 source ZIP](https://github.com/the-peretz/Skill-Share/releases/download/v0.4.0/Skill-Share-0.4.0-source.zip) or clone the repository. Skip the local Compose steps above if you only want to deploy on AWS.
 
 ### Preview offline
 
@@ -139,6 +139,8 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 
 The original material in this repository is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md) for attribution. No private tenant data or model weights are included.
 
-## Workflows in 0.3.1
+## Workflows in 0.4.0
+
+See the [release notes](docs/release-0.4.0.md) for catalog, analytics and authoring changes.
 
 Open **Guide** for setup and **Groups** to see department and team releases. Authors can save private drafts, import archives and review proposed test cases, supporting files and repairs. Administrators can configure notifications, review public sources and manage automatic installs. See [workflow coverage](docs/parity.md), [MCP OAuth](docs/oauth.md) and the [optional AWS stack](deployment/terraform/stack/README.md).

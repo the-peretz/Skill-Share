@@ -8,7 +8,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = f"Skill-Share-{VERSION}/"
 OUTPUT = ROOT / "releases" / VERSION
