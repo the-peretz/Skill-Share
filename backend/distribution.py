@@ -54,6 +54,27 @@ async def installs(user=Depends(current_user)):
                    if skill["slug"] in entries]
         if sources:
             result.append(dict(skill, install_sources=sources))
+    if not result:
+        return result
+
+    # Choose the latest account event first so a current download clears the notice.
+    async with engine.connect() as conn:
+        rows = await query(conn, """
+            SELECT cur.slug, prev.version
+            FROM skill_versions cur
+            CROSS JOIN LATERAL (
+                SELECT version, created_at FROM audit_events
+                WHERE skill=cur.slug AND user_id=:uid AND action IN ('install','skill.download')
+                ORDER BY id DESC LIMIT 1
+            ) recent
+            JOIN skill_versions prev ON prev.slug=cur.slug AND prev.version=recent.version
+                AND prev.status='released' AND prev.sequence<cur.sequence
+                AND prev.created_at<=recent.created_at
+            WHERE cur.id = ANY(CAST(:ids AS uuid[])) AND cur.status='released'
+        """, uid=user["id"], ids=[skill["released"]["id"] for skill in result])
+    updates = {row.slug: row.version for row in rows}
+    for skill in result:
+        skill["update_from"] = updates.get(skill["slug"])
     return result
 
 

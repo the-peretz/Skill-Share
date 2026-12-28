@@ -128,6 +128,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     call(assignment, admin, method="PUT")
     assert call("/api/installs", other) == []  # Department membership alone is insufficient.
     assert call("/api/installs", bearer)[0]["install_sources"] == ["department"]
+    assert call("/api/installs", bearer)[0]["update_from"] is None  # No account history yet.
     extra = dict(email="admin2@example.org", password="sample password")
     call("/api/users", admin, dict(extra, name="Admin2", is_admin=True, department_id=department))
     extra_token = call("/api/login", body=extra)["token"]
@@ -168,9 +169,15 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     assert target.read_text() == "hello"
     assert call("/api/installs", admin)[0]["install_count"] == 1
     assert not call("/api/installs", other)
+    assert call("/api/installs", admin)[0]["update_from"] is None
     files["notes/data"] = "new"
     submit("1.0.1")
     submit("1.0.2", False)
+    call("/api/installs/summary", extra_token, method="PUT")
+    assert call("/api/installs", extra_token)[0]["update_from"] is None
+    assert call("/api/installs", admin)[0]["update_from"] == "1.0.0"
+    assert call("/api/installs", other) == []
+    call("/api/installs/summary", extra_token, method="DELETE")
     assert "1.0.2" not in cli("info", "summary") + cli("versions", "summary")
     target.write_text("mine")
     cli("sync", success=False)
@@ -184,6 +191,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     link.unlink()
     cli("sync")
     assert target.read_text() == "new"
+    assert call("/api/installs", admin)[0]["update_from"] is None
     cli("uninstall", "summary")
     assert not target.exists() and call("/api/installs", admin) == []
     manifest = call(reg + "/manifest", bearer)

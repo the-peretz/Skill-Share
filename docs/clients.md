@@ -39,6 +39,10 @@ Sync never prunes files after lost access or a remote unsubscribe. Run `skill-sh
 - `PUT /api/installs/{slug}` requires a visible release. `DELETE /api/installs/{slug}` works even after access changes. Both operations are idempotent and return `{"ok":true}`.
 - Catalog `install_count` counts distinct subscribed accounts. Access changes can hide a subscription without deleting it.
 
+My installs shows a release notice when the latest install or download recorded for your account matches an older release of that skill. Each row in `GET /api/installs` includes that version in `update_from`, or `null` when the version is current or no matching history exists. Pending submissions do not trigger notices.
+
+A download on any device can clear the notice, even if a local file conflict later blocks installation. The portal cannot verify the files on each device. Run `skill-share sync` on each machine you want to update.
+
 ## Registry
 
 Use a portal or CLI bearer. `GET /api/registry` lists visible releases. `GET /api/registry/{slug}/manifest` matches the [HTTP download manifest](http.md). The read-only npm subset exposes latest metadata at `GET /api/registry/{slug}` with a SHA-512 integrity value and a versioned tarball at `GET /api/registry/{slug}/-/{slug}-{version}.tgz`. The archive contains a generated package.json, manifest.json and the original files in skill/. No publishing or npm search API is available. For TLS termination set `PUBLIC_ORIGIN=https://skills.example.org` in the Compose environment and recreate the API. Use a bare HTTPS origin or loopback HTTP origin. The API rejects invalid values on startup. If unset, the request scheme and Host determine tarball URLs. Verify tarball URLs before configuring npm.
