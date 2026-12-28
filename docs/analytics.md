@@ -1,5 +1,9 @@
 # Workspace analytics
 
+Open **Manage → Analytics** as a portal administrator. Select an activity period to change the chart and its totals. Expand **Daily values** for exact numbers. The catalog snapshot and review queue always show current data. Select **Refresh** to fetch the latest report without changing the period.
+
+![Analytics dashboard with sample data showing adoption, personal installs, daily activity, top skills and pending reviews](images/analytics.png)
+
 Portal administrators can request `GET /api/access/analytics?days=30`. Members and device tokens (CLI or MCP) cannot read the report. The response contains workspace aggregates and skill metadata. It includes no user identifiers and adds no tracking.
 
 ## Current catalog and review queue
