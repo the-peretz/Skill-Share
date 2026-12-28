@@ -13,7 +13,7 @@ These values reflect a single database snapshot regardless of the selected perio
 - **Released skills** counts each slug with a released version once. Its most recent release supplies the name, even if a newer version awaits review.
 - **Adopted skills** counts released slugs with at least one saved personal subscription. **Installs** counts all such subscriptions, including those saved for inactive accounts. Department assignments alone do not count. These numbers cannot establish whether a skill is present on a device or has been used.
 - **Top skills** lists up to five released skills with personal subscriptions, ordered by install count descending and then slug ascending.
-- **Pending reviews** counts slugs whose newest submission has both pending status and a pending review decision. An approved version waiting for checks does not count. The queue shows up to five oldest submissions first, breaking ties by slug.
+- **Pending reviews** counts skills whose newest submission is still pending and needs review. When independent approval is required, an earlier approval also needs review if the submitter or approver is unknown or both are the same person. A valid approval waiting for checks stays out of the queue. The queue shows up to five oldest submissions first, breaking ties by slug.
 
 ## Activity over time
 

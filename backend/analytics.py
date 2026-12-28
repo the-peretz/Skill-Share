@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from database import engine
 from identity import admin, query
+import marketplace
 
 router = APIRouter(prefix="/api/access")
 
@@ -40,13 +41,19 @@ async def analytics(days: int = 30, viewer=Depends(admin)):
 
         reviews = (await query(conn, """
             WITH latest AS (
-                SELECT DISTINCT ON (slug) slug, name, version, created_at, status, decision
+                SELECT DISTINCT ON (slug) slug, name, version, created_at, status, decision,
+                       submitted_by, approved_by
                 FROM skill_versions ORDER BY slug, sequence DESC
             )
             SELECT slug, name, version, created_at, count(*) OVER () AS total
-            FROM latest WHERE status='pending' AND decision='pending'
+            FROM latest WHERE status='pending' AND (
+                decision='pending' OR (
+                    :independent AND decision='approved'
+                    AND (submitted_by IS NULL OR approved_by IS NULL OR submitted_by=approved_by)
+                )
+            )
             ORDER BY created_at, slug LIMIT 5
-        """)).all()
+        """, independent=marketplace.independent)).all()
 
         activity = (await query(conn, """
             SELECT (created_at AT TIME ZONE 'UTC')::date AS day,

@@ -86,10 +86,34 @@ def check_rankings(call, admin):
     assert [(s["slug"], s["installs"]) for s in report["top_skills"]] == [
         ("rank-4", 2), ("rank-6", 2), ("rank-1", 1), ("rank-2", 1), ("rank-3", 1)
     ]
+    check_review_policy(call, admin)
     sql("""
         DELETE FROM skill_versions WHERE slug LIKE 'rank-%';
         DELETE FROM skills WHERE slug LIKE 'rank-%'
     """)
+
+
+def check_review_policy(call, admin):
+    # Add approved updates to the ranking fixtures with different approval evidence.
+    sql("""
+        INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases,
+                                    decision, submitted_by, approved_by)
+        SELECT gen_random_uuid(), s.slug, '2.0.0', s.slug, 'Approval fixture', '{}', '[{}]',
+               'approved', CASE WHEN s.slug <> 'rank-1' THEN s.owner_id END,
+               CASE WHEN s.slug = 'rank-3' THEN s.owner_id
+                    WHEN s.slug <> 'rank-2' THEN u.id END
+        FROM skills s CROSS JOIN users u
+        WHERE s.slug LIKE 'rank-%' AND u.email='other@example.org'
+    """)
+    report = call(analytics, admin)
+    assert report["pending_reviews"] == 0 and report["pending"] == []
+    compose("exec", "-T", "-e", "REQUIRE_INDEPENDENT_APPROVAL=true", "api", "python", "-c", """
+import asyncio
+from analytics import analytics
+report = asyncio.run(analytics())
+assert report["pending_reviews"] == 3, report
+assert [s["slug"] for s in report["pending"]] == ["rank-1", "rank-2", "rank-3"]
+""")
 
 
 def exercise(home):
