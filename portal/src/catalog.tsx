@@ -37,7 +37,10 @@ import {
 } from "./ui";
 import { Editor } from "./editor";
 
-type Subscription = Skill & { install_sources?: string[] };
+type Subscription = Skill & {
+  install_sources?: string[];
+  update_from?: string | null;
+};
 type CatalogProps = { w: Workspace; mode: Mode };
 function scope(w: Workspace, s: Skill) {
   return (
@@ -53,16 +56,20 @@ export function Catalog({ w, mode }: CatalogProps) {
   return (
     <Resource
       load={() =>
-        w.request<Skill[]>(mode === "installs" ? "/installs" : "/skills")
+        w.request<Subscription[]>(mode === "installs" ? "/installs" : "/skills")
       }
     >
       {(skills) => <Listing w={w} mode={mode} skills={skills} />}
     </Resource>
   );
 }
-function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
+function Listing({
+  w,
+  mode,
+  skills,
+}: CatalogProps & { skills: Subscription[] }) {
   const { controls, patch, reset } = useCatalogControls(mode);
-  const { query, status } = controls;
+  const { query, status, updatesOnly } = controls;
   const team =
     controls.team === "global" || w.teams.some((t) => t.id === controls.team)
       ? controls.team
@@ -72,8 +79,14 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
     controls.sort === "popular" && !popular ? "recent" : controls.sort;
   const discover = mode === "discover",
     review = mode === "review";
-  const list = filterSkills(
-    review ? skills.filter((s) => canReview(w.user, s)) : skills,
+  const updateCount =
+    mode === "installs" ? skills.filter((s) => s.update_from).length : 0;
+  const list: Subscription[] = filterSkills(
+    skills.filter(
+      (s) =>
+        (!review || canReview(w.user, s)) &&
+        (!updatesOnly || Boolean(s.update_from)),
+    ),
     query,
     team,
     review ? "pending" : status,
@@ -81,7 +94,7 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
   if (sort === "popular")
     list.sort((a, b) => (b.install_count ?? 0) - (a.install_count ?? 0));
   if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name));
-  const filtered = query || team || status;
+  const filtered = query || team || status || updatesOnly;
   return (
     <>
       <Title
@@ -93,7 +106,9 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
             ? "Explore skills shared across your workspace."
             : review
               ? "Inspect pending versions and their checks before publication."
-              : "Your saved releases. Download a ZIP to use a skill locally."
+              : updateCount
+                ? "New releases are compared with your account’s last save or download. Download a ZIP or run skill-share sync to update."
+                : "Your saved releases. Download a ZIP to use a skill locally."
         }
       >
         <Refresh refresh={w.refresh} />
@@ -123,6 +138,15 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
           <option value="global">No team</option>
           <Options groups={w.teams} />
         </select>
+        {(updateCount > 0 || updatesOnly) && (
+          <button
+            aria-pressed={updatesOnly}
+            className={updatesOnly ? "primary" : undefined}
+            onClick={() => patch({ updatesOnly: !updatesOnly })}
+          >
+            New releases ({updateCount})
+          </button>
+        )}
         {discover && (
           <select
             aria-label="Filter status"
@@ -156,6 +180,7 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
       {list.length ? (
         <div className="cards">
           {list.map((s) => {
+            const previous = mode === "installs" && s.update_from;
             const version = mode === "installs" ? s.released! : s.latest;
             return (
               <a
@@ -170,7 +195,11 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
                     <span className="tile">
                       <Box />
                     </span>
-                    <Badge value={version.status} />
+                    {previous ? (
+                      <span className="badge released">New release</span>
+                    ) : (
+                      <Badge value={version.status} />
+                    )}
                   </div>
                   <ArrowUpRight />
                 </div>
@@ -178,7 +207,7 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
                 <p>{s.description}</p>
                 {mode === "installs" && (
                   <small>
-                    {(s as Subscription).install_sources
+                    {s.install_sources
                       ?.map((source) =>
                         source === "department"
                           ? "Assigned by department"
@@ -189,7 +218,9 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
                 )}
                 <footer>
                   <span>{scope(w, s)}</span>
-                  <code>v{version.version}</code>
+                  <code>
+                    {previous && `v${previous} → `}v{version.version}
+                  </code>
                   {s.install_count !== undefined && (
                     <code title="Installs">
                       <Download /> {s.install_count}
@@ -200,6 +231,15 @@ function Listing({ w, mode, skills }: CatalogProps & { skills: Skill[] }) {
             );
           })}
         </div>
+      ) : updatesOnly && !updateCount ? (
+        <section className="panel empty">
+          <h2>No new releases</h2>
+          <p>
+            There are no new releases since your account’s last save or
+            download.
+          </p>
+          <button onClick={reset}>Show all installs</button>
+        </section>
       ) : (
         <section className="panel empty">
           <span className="tile">

@@ -299,6 +299,52 @@ def journey(page, secret):
     page.locator('nav a[href="#installs"]').click()
     controls("installs")
     layout()
+
+    notice = card.get_by_text("New release", exact=True)
+    assert not notice.count()
+    card.click()
+    button("Approve").click()
+    page.get_by_text("approved", exact=True).first.wait_for()
+    deadline = time.monotonic() + 25
+    while not page.get_by_role("heading", name="v1.2.0", exact=True).is_visible():
+        if time.monotonic() >= deadline:
+            raise AssertionError("Version 1.2.0 was not published")
+        button("Refresh").click()
+        page.wait_for_timeout(500)
+    installs = page.locator("main").get_by_role("link", name="My installs", exact=True)
+    installs.click()
+    controls("installs")
+    assert notice.count() == 1
+    assert "v1.0.0 → v1.2.0" in card.inner_text()
+    updates = button("New releases (1)")
+    assert updates.get_attribute("aria-pressed") == "false"
+    updates.click()
+    search.fill("unrelated")
+    page.get_by_text("No matching skills", exact=True).wait_for()
+    assert updates.get_attribute("aria-pressed") == "true"
+    search.fill("")
+    page.set_viewport_size({"width": 390, "height": 844})
+    card.wait_for()
+    layout()
+    page.set_viewport_size({"width": 1360, "height": 880})
+    card.click()
+    installs.click()
+    controls("installs")
+    assert updates.get_attribute("aria-pressed") == "true"
+    button("Clear filters").click()
+    assert updates.get_attribute("aria-pressed") == "false"
+    updates.click()
+    card.click()
+    with page.expect_download() as download:
+        button("Download ZIP").click()
+    assert download.value.suggested_filename == "meeting-summary-1.2.0.zip"
+    installs.click()
+    page.locator(".empty h2").wait_for()
+    assert page.locator(".empty h2").inner_text() == "No new releases"
+    button("Show all installs").click()
+    controls("installs")
+    assert not notice.count()
+    assert not updates.count()
     page.locator('nav a[href="#guide"]').click()
     page.get_by_role("heading", name="Getting started").wait_for()
     for href in page.locator("main article a").evaluate_all("links => links.map(a => a.hash)"):

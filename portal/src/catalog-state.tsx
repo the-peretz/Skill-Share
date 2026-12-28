@@ -1,7 +1,13 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 export type Mode = "discover" | "installs" | "review";
-const defaults = { query: "", team: "", status: "", sort: "recent" };
+const defaults = {
+  query: "",
+  team: "",
+  status: "",
+  sort: "recent",
+  updatesOnly: false,
+};
 type Controls = typeof defaults;
 
 const CatalogContext = createContext<{
