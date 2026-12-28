@@ -622,7 +622,7 @@ export function Editor({
 }
 export function Playground({ w }: { w: Workspace }) {
   const [output, set] = useState("");
-  const { run, feedback, busy } = useAction();
+  const { run, feedback, busy, clearError } = useAction();
   return (
     <>
       <Title
@@ -631,6 +631,10 @@ export function Playground({ w }: { w: Workspace }) {
       />
       <form
         className="stack panel"
+        onChange={() => {
+          set("");
+          clearError();
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const data = Object.fromEntries(new FormData(e.currentTarget));
@@ -645,11 +649,23 @@ export function Playground({ w }: { w: Workspace }) {
         {!w.capabilities.playground && <ModelNotice admin={w.user.is_admin} />}
         <label>
           Instructions
-          <textarea name="instruction" rows={7} maxLength={4096} required />
+          <textarea
+            name="instruction"
+            rows={7}
+            maxLength={4096}
+            readOnly={busy}
+            required
+          />
         </label>
         <label>
           Input
-          <textarea name="input" rows={4} maxLength={4096} required />
+          <textarea
+            name="input"
+            rows={4}
+            maxLength={4096}
+            readOnly={busy}
+            required
+          />
         </label>
         <ModelDisclosure />
         {feedback}

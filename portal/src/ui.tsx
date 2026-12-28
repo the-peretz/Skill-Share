@@ -13,9 +13,12 @@ export function ErrorMessage({ message }: { message: string }) {
 export function useAction() {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  function clearError() {
+    setError("");
+  }
   async function run(fn: () => Promise<unknown>) {
     if (busy) return;
-    setError("");
+    clearError();
     setBusy(true);
     try {
       await fn();
@@ -25,7 +28,13 @@ export function useAction() {
       setBusy(false);
     }
   }
-  return { run, busy, error, feedback: <ErrorMessage message={error} /> };
+  return {
+    run,
+    busy,
+    error,
+    clearError,
+    feedback: <ErrorMessage message={error} />,
+  };
 }
 export function Resource<T>({
   load,

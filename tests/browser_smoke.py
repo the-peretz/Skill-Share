@@ -113,6 +113,75 @@ def community_import(page, button, sample):
     page.unroute("**/api/drafts", drafts)
 
 
+def scoped_feedback(page, button):
+    stale = []
+    page.locator('nav a[href="#playground"]').click()
+    instructions = page.get_by_label("Instructions", exact=True)
+    prompt = page.get_by_label("Input", exact=True)
+    instructions.fill("Summarize")
+    prompt.fill("Mira owns the agenda")
+    answer = page.get_by_text("Fixture answer", exact=True)
+    for field in (prompt, instructions):
+        page.route("**/api/playground", lambda route: route.fulfill(json=dict(output="Fixture answer")), times=1)
+        button("Run prompt").click()
+        answer.wait_for()
+        field.fill("New text")
+        if answer.is_visible():
+            stale.append("answer after editing " + field.get_attribute("name"))
+
+    pending = []
+    page.route("**/api/playground", pending.append, times=1)
+    with page.expect_request("**/api/playground"):
+        button("Run prompt").click()
+    expect(button("Running…")).to_be_disabled()
+    edited = False
+    for field in (prompt, instructions):
+        if field.is_editable():
+            field.fill("Edited while running")
+            edited = True
+    pending.pop().fulfill(json=dict(output="Delayed answer"))
+    expect(button("Run prompt")).to_be_enabled()
+    delayed = page.get_by_text("Delayed answer", exact=True)
+    if edited and delayed.is_visible():
+        stale.append("answer after in-flight edits")
+    if not edited:
+        expect(delayed).to_be_visible()
+
+    departments = [dict(id="a", name="First"), dict(id="b", name="Second")]
+    page.route("**/api/departments", lambda route: route.fulfill(json=departments), times=1)
+    page.locator('nav a[href="#discover"]').click()
+    with page.expect_response("**/api/departments"):
+        button("Refresh").click()
+
+    def notifications(route):
+        if route.request.method == "GET":
+            route.fulfill(json=dict(enabled=True, configured=["a", "b"]))
+        elif route.request.method == "DELETE":
+            route.fulfill(status=409, json=dict(detail="Removal failed"))
+        elif route.request.url.endswith("/a/test"):
+            route.fulfill(status=503, json=dict(detail="Test failed"))
+        else:
+            route.fulfill(json={})
+
+    page.route("**/api/notifications**", notifications)
+    page.locator('nav a[href="#deliveries"]').click()
+    button("Send test").click()
+    error = page.get_by_text("Test failed", exact=True)
+    error.wait_for()
+    page.get_by_role("combobox", name="Department").select_option("b")
+    if error.is_visible():
+        stale.append("error after department switch")
+    button("Send test").click()
+    success = page.get_by_text("Test message sent.", exact=True)
+    success.wait_for()
+    button("Remove webhook").click()
+    page.get_by_text("Removal failed", exact=True).wait_for()
+    if success.is_visible():
+        stale.append("test success after failed removal")
+    page.unroute("**/api/notifications**", notifications)
+    assert not stale, stale
+
+
 def journey(page, secret):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
@@ -485,6 +554,7 @@ def journey(page, secret):
     page.get_by_text("No pending reviews.", exact=True).wait_for()
     metric("Pending reviews", "0")
     metric("Releases", "2")
+    scoped_feedback(page, button)
     community_import(page, button, sample)
     page.locator('nav a[href="#guide"]').click()
     page.get_by_role("heading", name="Getting started").wait_for()

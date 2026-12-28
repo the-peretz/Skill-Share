@@ -223,7 +223,7 @@ export function Deliveries({ w }: { w: Workspace }) {
 type Hooks = { enabled: boolean; configured: string[] };
 
 function Notifications({ w, config }: { w: Workspace; config: Hooks }) {
-  const { run, busy, feedback } = useAction();
+  const { run, busy, feedback, clearError } = useAction();
   const [id, select] = useState(w.departments[0]?.id ?? "");
   const [notice, show] = useState("");
   const path = "/notifications/" + id;
@@ -251,6 +251,7 @@ function Notifications({ w, config }: { w: Workspace; config: Hooks }) {
               disabled={busy}
               onChange={(e) => {
                 select(e.target.value);
+                clearError();
                 show("");
               }}
             >
@@ -313,6 +314,7 @@ function Notifications({ w, config }: { w: Workspace; config: Hooks }) {
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
+                    show("");
                     await w.request(path, undefined, "DELETE");
                     w.refresh();
                   })
