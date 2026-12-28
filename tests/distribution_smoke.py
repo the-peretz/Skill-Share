@@ -66,6 +66,32 @@ def check_history(call, admin):
     sql("DELETE FROM audit_events WHERE detail='analytics fixture'")
 
 
+def check_rankings(call, admin):
+    sql("""
+        INSERT INTO skills (slug, owner_id)
+        SELECT 'rank-' || n, id FROM users CROSS JOIN generate_series(6, 1, -1) n
+        WHERE email='admin@example.org';
+        INSERT INTO skill_versions (id, slug, version, name, description, manifest, cases, status)
+        SELECT gen_random_uuid(), slug, '1.0.0', 'Skill ' || (7 - right(slug, 1)::int),
+               'Ranking fixture', '{}', '[{}]', 'released'
+        FROM skills WHERE slug LIKE 'rank-%';
+        INSERT INTO installs (user_id, slug)
+        SELECT u.id, s.slug FROM users u CROSS JOIN skills s
+        WHERE s.slug LIKE 'rank-%' AND (u.email='admin@example.org'
+            OR (u.email='other@example.org' AND s.slug IN ('rank-6', 'rank-4')))
+    """)
+    report = call(analytics, admin)
+    assert report["released_skills"] == report["adopted_skills"] == 6
+    assert report["installs"] == 8
+    assert [(s["slug"], s["installs"]) for s in report["top_skills"]] == [
+        ("rank-4", 2), ("rank-6", 2), ("rank-1", 1), ("rank-2", 1), ("rank-3", 1)
+    ]
+    sql("""
+        DELETE FROM skill_versions WHERE slug LIKE 'rank-%';
+        DELETE FROM skills WHERE slug LIKE 'rank-%'
+    """)
+
+
 def exercise(home):
     origin = "http://" + check_ready()
     compose("exec", "-T", "api", "python", "-c", """
@@ -118,6 +144,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     call(analytics, other, status=403)
     call(analytics, mcp, status=403)
     check_history(call, admin)
+    check_rankings(call, admin)
     example = ROOT / "examples/meeting-summary"
     files = {"SKILL.md": (example / "SKILL.md").read_text(), "notes/data": "hello"}
 
