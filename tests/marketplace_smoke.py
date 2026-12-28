@@ -334,10 +334,22 @@ def exercise():
     confirmation = dict(version_id=preview["version_id"], confirmation=preview["confirmation"])
     call(endpoint, owner, confirmation, status=403)
     call(endpoint, admin, dict(confirmation, confirmation="wrong"), 409)
+    # Keep both jobs out of the worker's reach during deletion.
+    summary_ids = set(sql("SELECT id FROM skill_versions WHERE slug='summary'").splitlines())
+    public_id = sql("SELECT id FROM skill_versions WHERE slug='public' AND version='1.0.0'")
+    assert public_id and preview["version_id"] in summary_ids
+    sql(f"""
+        INSERT INTO skill_jobs (version_id, due)
+        VALUES ('{preview["version_id"]}', now() + interval '1 hour'),
+               ('{public_id}', now() + interval '1 hour')
+        ON CONFLICT (version_id) DO UPDATE SET due=excluded.due, lease=NULL
+    """)
     assert call(endpoint, admin, confirmation)["queued"] > 0
     call(slug, admin, status=404)
     call(slug + "/manifest", reader, status=404)
-    assert sql("SELECT count(*) FROM skill_jobs") == "0"
+    queued_ids = set(sql("SELECT version_id FROM skill_jobs").splitlines())
+    assert summary_ids.isdisjoint(queued_ids), summary_ids & queued_ids
+    assert public_id in queued_ids, "Deletion removed an unrelated job"
     deadline = time.monotonic()+35
     while sql("SELECT count(*) FROM package_purges") != "0":
         assert time.monotonic() < deadline
