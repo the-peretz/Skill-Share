@@ -1,5 +1,6 @@
 """End-to-end device client, registry and MCP checks on an isolated installation."""
 import base64
+from datetime import datetime, timedelta
 import hashlib
 from io import BytesIO
 import json
@@ -15,9 +16,54 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request
 
-from runtime_smoke import PROJECT, ROOT, HTTP, check_ready, compose, shutdown
+from runtime_smoke import PROJECT, ROOT, HTTP, check_ready, compose, shutdown, sql
 
 fixture = ("-f", "tests/fixture.yaml")
+
+
+analytics = "/api/access/analytics"
+
+
+def check_analytics(call, admin):
+    call(analytics, status=401)
+    call(analytics + "?days=8", admin, status=422)
+    empty = call(analytics, admin)
+    assert empty["days"] == 30
+    assert empty["top_skills"] == empty["pending"] == []
+    assert all(empty[key] == 0 for key in ("released_skills", "adopted_skills", "installs",
+                                            "releases", "pending_reviews"))
+    assert empty["active_users"] == 1  # setup
+    for days in (7, 30, 90):
+        result = call(f"{analytics}?days={days}", admin)
+        end = datetime.fromisoformat(result["as_of"])
+        assert end.utcoffset() == timedelta(0) and result["days"] == days
+        assert result["daily"] == [
+            dict(date=(end.date() - timedelta(days=i)).isoformat(), active_users=int(i == 0), releases=0)
+            for i in reversed(range(days))
+        ]
+
+
+def check_history(call, admin):
+    sql("""
+        SET TIME ZONE 'UTC';
+        INSERT INTO audit_events (user_id, action, detail, created_at)
+        SELECT u.id, e.action, 'analytics fixture', e.at_time
+        FROM users u CROSS JOIN (VALUES
+            ('login', current_date - interval '6 days'),
+            ('install', current_date - interval '6 days'),
+            ('skill.submit', current_date - interval '5 days'),
+            ('access.refresh', current_date - interval '4 days'),
+            ('skill.release', current_date - interval '6 days'),
+            ('skill.release', current_date - interval '6 days 1 second'),
+            ('skill.release', now() + interval '1 day')
+        ) AS e(action, at_time) WHERE u.email='other@example.org'
+    """)
+    result = call(analytics + "?days=7", admin)
+    assert result["active_users"] == 2 and result["releases"] == 1
+    assert [d["active_users"] for d in result["daily"]] == [1, 1, 0, 0, 0, 0, 2]
+    assert [d["releases"] for d in result["daily"]] == [1, 0, 0, 0, 0, 0, 0]
+    assert call(analytics, admin)["releases"] == 2
+    sql("DELETE FROM audit_events WHERE detail='analytics fixture'")
 
 
 def exercise(home):
@@ -52,6 +98,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     admin = call("/api/setup", body=dict(name="Admin", email="admin@example.org",
                                          password="sample password", token=token))["token"]
     assert call("/api/installs", admin) == []
+    check_analytics(call, admin)
     team = call("/api/teams", admin, {"name": "Design"})["id"]
     department = call("/api/departments", admin, {"name": "Operations"})["id"]
     account = call("/api/me", admin)["id"]
@@ -68,6 +115,9 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
 
     mcp = device(admin)
     blocked = device(other)
+    call(analytics, other, status=403)
+    call(analytics, mcp, status=403)
+    check_history(call, admin)
     example = ROOT / "examples/meeting-summary"
     files = {"SKILL.md": (example / "SKILL.md").read_text(), "notes/data": "hello"}
 
@@ -114,6 +164,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     config = home / ".skill-share/session.json"
     assert config.stat().st_mode & 0o777 == 0o600
     bearer = json.loads(config.read_text())["token"]
+    call(analytics, bearer, status=403)
     call("/api/skills", bearer, {}, 403)
     call("/mcp", bearer, {}, 403)
     assert json.loads(cli("doctor", "--json"))["ok"]
@@ -128,6 +179,9 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     call(assignment, admin, method="PUT")
     assert call("/api/installs", other) == []  # Department membership alone is insufficient.
     assert call("/api/installs", bearer)[0]["install_sources"] == ["department"]
+    report = call(analytics, admin)
+    assert report["released_skills"] == 1 and report["installs"] == report["adopted_skills"] == 0
+    assert report["top_skills"] == []
     assert call("/api/installs", bearer)[0]["update_from"] is None  # No account history yet.
     extra = dict(email="admin2@example.org", password="sample password")
     call("/api/users", admin, dict(extra, name="Admin2", is_admin=True, department_id=department))
@@ -173,6 +227,13 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     files["notes/data"] = "new"
     submit("1.0.1")
     submit("1.0.2", False)
+    report = call(analytics, admin)
+    assert report["released_skills"] == report["adopted_skills"] == report["installs"] == 1
+    assert report["releases"] == 2 and report["pending_reviews"] == 1
+    assert report["top_skills"] == [dict(slug="summary", name="Summary", installs=1)]
+    pending, = report["pending"]
+    assert datetime.fromisoformat(pending.pop("created_at")).tzinfo
+    assert pending == dict(slug="summary", name="Summary", version="1.0.2")
     call("/api/installs/summary", extra_token, method="PUT")
     assert call("/api/installs", extra_token)[0]["update_from"] is None
     assert call("/api/installs", admin)[0]["update_from"] == "1.0.0"

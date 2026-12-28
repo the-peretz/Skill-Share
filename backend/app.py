@@ -25,6 +25,7 @@ import worker
 import federation
 import provider
 import reporting
+import analytics
 import access
 import scim
 
@@ -66,6 +67,7 @@ app.include_router(connectors.router)
 app.include_router(federation.router)
 app.include_router(provider.router)
 app.include_router(reporting.router)
+app.include_router(analytics.router)
 app.include_router(access.router)
 app.include_router(scim.router)
 app.add_exception_handler(scim.SCIMError, scim.error_response)

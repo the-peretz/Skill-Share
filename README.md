@@ -121,6 +121,7 @@ The database and local package volumes survive shutdown. Adding `--volumes` perm
 
 - [Accounts, teams and device approval](docs/identity.md)
 - [Skill API and package formats](docs/http.md)
+- [Workspace analytics for administrators](docs/analytics.md)
 - [Publication and scanning](docs/marketplace.md)
 - [Local evaluation](docs/local-model.md)
 - [OIDC and SCIM](docs/federation.md)
