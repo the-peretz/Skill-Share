@@ -312,13 +312,25 @@ def journey(page, secret):
         button("Refresh").click()
         page.wait_for_timeout(500)
     installs = page.locator("main").get_by_role("link", name="My installs", exact=True)
+
+    def mixed_installs(route):
+        response = route.fetch()
+        rows = response.json()
+        rows.append(dict(rows[0], name="Agenda planner", slug="agenda-planner", update_from=None))
+        route.fulfill(response=response, json=rows)
+
+    page.route("**/api/installs", mixed_installs, times=1)
     installs.click()
     controls("installs")
+    current_card = page.locator("a.card").filter(has_text="Agenda planner")
+    assert current_card.is_visible()
     assert notice.count() == 1
     assert "v1.0.0 → v1.2.0" in card.inner_text()
     updates = button("New releases (1)")
     assert updates.get_attribute("aria-pressed") == "false"
     updates.click()
+    current_card.wait_for(state="hidden")
+    assert card.is_visible()
     search.fill("unrelated")
     page.get_by_text("No matching skills", exact=True).wait_for()
     assert updates.get_attribute("aria-pressed") == "true"
