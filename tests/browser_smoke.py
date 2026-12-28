@@ -5,7 +5,7 @@ import signal
 import time
 from zipfile import ZipFile
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from runtime_smoke import PROJECT, ROOT, compose, shutdown
 
@@ -51,6 +51,66 @@ def draft_access(page, admin_token):
     assert not api("GET", "groups", token)
     assert not api("GET", "drafts", token)
     assert not api("GET", "skills")
+
+
+def community_import(page, button, sample):
+    source = dict(id="approved", repo="example/project", path="SKILL.md",
+                  digest="a" * 64, state="approved", mine=False)
+
+    def capabilities(route):
+        response = route.fetch()
+        route.fulfill(response=response, json=dict(response.json(), github_import=True))
+
+    page.route("**/api/capabilities", capabilities, times=1)
+    page.locator('nav a[href="#discover"]').click()
+    with page.expect_response("**/api/capabilities"):
+        button("Refresh").click()
+    page.route("**/api/community/sources", lambda route: route.fulfill(json=[source]))
+    page.route("**/api/community/sources/approved", lambda route: route.fulfill(json=dict(content=sample)))
+    page.locator('nav a[href="#community"]').click()
+    page.get_by_text("Shared public sources", exact=True).click()
+    button("Inspect source").click()
+    button("Use instructions").click()
+    content = page.get_by_label("SKILL.md content")
+    expect(content).to_have_value(sample)
+    page.locator('[name="name"]').fill("Community example")
+    page.locator('[name="slug"]').fill("community-example")
+    page.locator('[name="description"]').fill("Summarize a meeting.")
+    page.get_by_role("textbox", name="Input", exact=True).fill("Mira owns the agenda.")
+    page.get_by_placeholder("One per line").fill("Mira")
+
+    # Keep synthetic source IDs and submissions out of the fixture database.
+    def drafts(route):
+        if route.request.method == "GET":
+            route.fulfill(json=[])
+        else:
+            route.fulfill(json=dict(id="example", revision=1))
+
+    page.route("**/api/drafts", drafts)
+    with page.expect_request(lambda r: r.url.endswith("/api/drafts") and r.method == "POST") as saved:
+        button("Save draft").click()
+    assert saved.value.post_data_json["source_id"] == source["id"]
+    page.get_by_text("Saved revision 1", exact=True).wait_for()
+    edited = sample + "\nInclude deadlines."
+    content.fill(edited)
+    detach = button("Detach community source")
+    detach.click()
+    expect(detach).to_have_count(0)
+    expect(content).to_have_value(edited)
+    page.route("**/api/drafts/example", lambda route: route.fulfill(json=dict(id="example", revision=2)))
+    with page.expect_request("**/api/drafts/example") as updated:
+        button("Save draft").click()
+    draft = updated.value.post_data_json
+    assert draft["files"][0]["content"] == edited
+    assert "source_id" not in draft, draft.get("source_id")
+    page.get_by_text("Saved revision 2", exact=True).wait_for()
+    page.route("**/api/skills", lambda route: route.fulfill(status=409, json=dict(detail="Fixture")), times=1)
+    with page.expect_response("**/api/skills") as submitted:
+        button("Submit for review").click()
+    submission = submitted.value.request.post_data_json
+    assert submission["files"]["SKILL.md"] == edited
+    assert "source_id" not in submission
+    page.unroute("**/api/drafts", drafts)
 
 
 def journey(page, secret):
@@ -406,6 +466,7 @@ def journey(page, secret):
     page.get_by_text("No pending reviews.", exact=True).wait_for()
     metric("Pending reviews", "0")
     metric("Releases", "2")
+    community_import(page, button, sample)
     page.locator('nav a[href="#guide"]').click()
     page.get_by_role("heading", name="Getting started").wait_for()
     for href in page.locator("main article a").evaluate_all("links => links.map(a => a.hash)"):

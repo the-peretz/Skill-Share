@@ -434,6 +434,23 @@ export function Editor({
             </label>
           )}
           {!community && <Assistance w={w} apply={replaceInstructions} />}
+          {sourceId && (
+            <div className="inset stack">
+              <p>
+                Community review applies only to the original, unchanged
+                SKILL.md instructions. If you edit or replace them, detach the
+                source before saving or submitting. Your edits will be
+                preserved.
+              </p>
+              <button
+                type="button"
+                disabled={busy || drafts.busy || upload.busy}
+                onClick={() => setSourceId(undefined)}
+              >
+                Detach community source
+              </button>
+            </div>
+          )}
           {files.map((file, i) => {
             function change(changes: Partial<typeof file>) {
               setFiles(
