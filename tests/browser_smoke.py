@@ -66,6 +66,11 @@ def journey(page, secret):
         page.locator(f'input[name="{key}"]').fill(value)
     button("Create administrator").click()
     page.get_by_text("Share the first skill", exact=True).wait_for()
+    analytics = page.locator('nav a[href="#analytics"]')
+    analytics.click()
+    page.get_by_text("No released skills yet.", exact=True).wait_for()
+    page.get_by_text("No personal installs yet.", exact=True).wait_for()
+    page.get_by_text("No pending reviews.", exact=True).wait_for()
     # Exercise the real popup and callback with same-origin synthetic redirects.
     origin = page.url.split("/#", 1)[0].rstrip("/")
     def simulated(route):
@@ -220,6 +225,42 @@ def journey(page, secret):
     page.locator('[name="name"]').fill("Changed name")
     page.get_by_label("SKILL.md content").fill("Changed instructions")
     button("Submit for review").click()
+    page.get_by_label("Compare with").wait_for()
+    analytics.click()
+
+    def metric(label, value):
+        item = page.locator("dl div").filter(has=page.get_by_text(label, exact=True))
+        assert item.locator("dd").first.inner_text() == value
+
+    metric("Adoption", "100%")
+    page.get_by_text("1 of 1 released skill", exact=True).wait_for()
+    metric("Personal installs", "1")
+    metric("Pending reviews", "1")
+    metric("Active users", "2")
+    metric("Releases", "1")
+    top = page.locator('main ol a[href="#skill/meeting-summary"]')
+    assert "Meeting summary" in top.inner_text()
+    assert "1 install" in top.inner_text()
+    pending = page.locator('main a[href="#skill/meeting-summary/review"]')
+    assert "Changed name" in pending.inner_text() and "1.1.0" in pending.inner_text()
+    assert button("30 days").get_attribute("aria-pressed") == "true"
+    for days in (90, 7):
+        with page.expect_response(f"**/api/access/analytics?days={days}"):
+            button(f"{days} days").click()
+        page.get_by_text("Daily values", exact=True).click()
+        assert page.locator("main tbody tr").count() == days
+        releases = page.locator("main tbody td:last-child").all_text_contents()
+        assert sum(map(int, releases)) == 1
+        metric("Pending reviews", "1")
+    with page.expect_response("**/api/access/analytics?days=7"):
+        button("Refresh").click()
+    page.get_by_role("img", name="Daily active users and releases").wait_for()
+    assert button("7 days").get_attribute("aria-pressed") == "true"
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_text("Daily values", exact=True).click()
+    layout()
+    page.set_viewport_size({"width": 1360, "height": 880})
+    pending.click()
     page.get_by_label("Compare with").select_option(label="v1.0.0")
     page.locator("details").filter(has_text="SKILL.md").locator("summary").click()
     comparison = page.locator("details").filter(has_text="SKILL.md")
@@ -357,6 +398,10 @@ def journey(page, secret):
     controls("installs")
     assert not notice.count()
     assert not updates.count()
+    analytics.click()
+    page.get_by_text("No pending reviews.", exact=True).wait_for()
+    metric("Pending reviews", "0")
+    metric("Releases", "2")
     page.locator('nav a[href="#guide"]').click()
     page.get_by_role("heading", name="Getting started").wait_for()
     for href in page.locator("main article a").evaluate_all("links => links.map(a => a.hash)"):
@@ -368,7 +413,14 @@ def journey(page, secret):
     layout()
     button("Navigation").click()
     button("Sign out").click()
-    button("Sign in").wait_for()
+    page.locator('input[name="email"]').fill("author@example.org")
+    page.locator('input[name="password"]').fill("sample password")
+    button("Sign in").click()
+    button("Navigation").click()
+    assert not analytics.count()
+    page.evaluate("location.hash = 'analytics'")
+    page.get_by_text("Administrator access required.", exact=True).wait_for()
+    assert not page.get_by_role("heading", name="Analytics").count()
 
 
 def main():

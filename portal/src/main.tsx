@@ -5,12 +5,14 @@ import { BookOpen } from "lucide-react";
 import { RepositoryReport } from "./repository";
 import { Consent, pendingAuthorization } from "./oauth";
 import { IdentityAccess } from "./access";
+import { Analytics } from "./analytics";
 import { Gateway } from "./gateway";
 import { Deliveries } from "./connectors";
 import { SingleSignOn } from "./federation";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChartColumn,
   Cable,
   KeyRound,
   Send,
@@ -175,6 +177,7 @@ const links: [string, string, LucideIcon][] = [
   ["device", "Authorize device", MonitorSmartphone],
 ];
 const management: [string, string, LucideIcon][] = [
+  ["analytics", "Analytics", ChartColumn],
   ["review", "Review queue", ShieldCheck],
   ["access", "Identity & Access", KeyRound],
   ["admin", "Administration", Users],
@@ -261,6 +264,8 @@ function Portal(w: Workspace) {
         return <Device w={w} />;
       case "account":
         return <Account w={w} />;
+      case "analytics":
+        return <Analytics w={w} />;
       case "access":
         return <IdentityAccess w={w} />;
       case "admin":
