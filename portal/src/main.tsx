@@ -8,8 +8,8 @@ import { IdentityAccess } from "./access";
 import { Analytics } from "./analytics";
 import { Gateway } from "./gateway";
 import { Deliveries } from "./connectors";
-import { SingleSignOn } from "./federation";
-import { useEffect, useState } from "react";
+import { handBack, SingleSignOn } from "./federation";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ChartColumn,
@@ -58,12 +58,119 @@ function Brand() {
 function Login({
   setup,
   enter,
+  discard,
 }: {
   setup: boolean;
   enter: (s: Session) => void;
+  // Set when a session ended and the portal is still open underneath.
+  discard?: () => void;
 }) {
   const { feedback, busy, run } = useAction();
   const command = "docker compose exec -T api python -m identity";
+  const form = (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const body = Object.fromEntries(new FormData(e.currentTarget));
+        run(async () =>
+          enter(await api()<Session>(setup ? "/setup" : "/login", body)),
+        );
+      }}
+    >
+      <div>
+        <h2 id="sign-in-title">
+          {discard
+            ? "Session ended"
+            : setup
+              ? "Create your workspace"
+              : "Welcome back"}
+        </h2>
+        <p id="sign-in-reason">
+          {discard
+            ? "Your session ended. Sign in again to continue."
+            : setup
+              ? "Set up the first administrator account."
+              : "Sign in with your local account."}
+        </p>
+        {discard && (
+          <p>
+            Unsaved work is kept if you sign in with the same account. Signing
+            out or using another account discards it.
+          </p>
+        )}
+      </div>
+      {setup && (
+        <>
+          <div className="command">
+            <p className="row">
+              <Terminal />
+              Run on the host for a 10-minute token
+            </p>
+            <code>{command}</code>
+          </div>
+          <label>
+            Setup token
+            <input type="password" autoComplete="off" name="token" required />
+          </label>
+          <label>
+            Full name
+            <input required maxLength={100} name="name" autoComplete="name" />
+          </label>
+        </>
+      )}
+      <label>
+        Email
+        <input
+          required
+          autoFocus={!!discard}
+          type="email"
+          name="email"
+          autoComplete="username"
+        />
+      </label>
+      <label>
+        Password
+        <input
+          required
+          minLength={setup ? 12 : 1}
+          maxLength={256}
+          type="password"
+          name="password"
+          autoComplete={setup ? "new-password" : "current-password"}
+        />
+        {setup && <span>Use at least 12 characters.</span>}
+      </label>
+      {feedback}
+      <button disabled={busy} className="primary">
+        {setup ? "Create administrator" : "Sign in"}
+        <ArrowRight />
+      </button>
+      {!setup && <SingleSignOn enter={enter} newTab={!!discard} />}
+      {discard && (
+        <button type="button" onClick={discard}>
+          Sign out
+        </button>
+      )}
+      {setup && (
+        <button type="button" onClick={() => location.reload()}>
+          Check setup status
+        </button>
+      )}
+    </form>
+  );
+  if (discard)
+    return (
+      <div
+        className="entry reauth"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sign-in-title"
+        aria-describedby="sign-in-reason"
+      >
+        {form}
+      </div>
+    );
   return (
     <div className="gate">
       <div className="welcome">
@@ -86,81 +193,7 @@ function Login({
       </div>
       <div className="entry">
         <Brand />
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const body = Object.fromEntries(new FormData(e.currentTarget));
-            run(async () =>
-              enter(await api()<Session>(setup ? "/setup" : "/login", body)),
-            );
-          }}
-        >
-          <div>
-            <h2>{setup ? "Create your workspace" : "Welcome back"}</h2>
-            <p>
-              {setup
-                ? "Set up the first administrator account."
-                : "Sign in with your local account."}
-            </p>
-          </div>
-          {setup && (
-            <>
-              <div className="command">
-                <p className="row">
-                  <Terminal />
-                  Run on the host for a 10-minute token
-                </p>
-                <code>{command}</code>
-              </div>
-              <label>
-                Setup token
-                <input
-                  type="password"
-                  autoComplete="off"
-                  name="token"
-                  required
-                />
-              </label>
-              <label>
-                Full name
-                <input
-                  required
-                  maxLength={100}
-                  name="name"
-                  autoComplete="name"
-                />
-              </label>
-            </>
-          )}
-          <label>
-            Email
-            <input required type="email" name="email" autoComplete="username" />
-          </label>
-          <label>
-            Password
-            <input
-              required
-              minLength={setup ? 12 : 1}
-              maxLength={256}
-              type="password"
-              name="password"
-              autoComplete={setup ? "new-password" : "current-password"}
-            />
-            {setup && <span>Use at least 12 characters.</span>}
-          </label>
-          {feedback}
-          <button disabled={busy} className="primary">
-            {setup ? "Create administrator" : "Sign in"}
-            <ArrowRight />
-          </button>
-          {!setup && <SingleSignOn enter={enter} />}
-          {setup && (
-            <button type="button" onClick={() => location.reload()}>
-              Check setup status
-            </button>
-          )}
-        </form>
+        {form}
       </div>
     </div>
   );
@@ -358,16 +391,39 @@ function Portal(w: Workspace) {
   );
 }
 function App() {
-  const [session, set] = useState<Session>(),
+  const [{ session, ended }, set] = useState<{
+      session?: Session;
+      ended?: boolean;
+    }>({}),
     [revision, reset] = useState(0);
+  const loaded = useRef(false),
+    focused = useRef<HTMLElement | null>(null);
+  // Return to where the person was once the sign-in dialog is gone.
+  useEffect(() => {
+    if (ended || !focused.current) return;
+    const target = focused.current.matches("body, :disabled")
+      ? document.getElementById("content")
+      : focused.current;
+    focused.current = null;
+    target?.focus({ preventScroll: true });
+  }, [ended]);
   if (!session)
     return (
       <Resource key="login" load={() => api()<{ required: boolean }>("/setup")}>
-        {(s) => <Login setup={s.required} enter={set} />}
+        {(s) => (
+          <Login setup={s.required} enter={(next) => set({ session: next })} />
+        )}
       </Resource>
     );
+  // Answers to requests made with an earlier token leave the current one alone.
   const expire = () =>
-    set((current) => (current === session ? undefined : current));
+    set((current) => {
+      if (current.session !== session || current.ended) return current;
+      // The consent page holds nothing to keep.
+      if (pendingAuthorization !== null) return {};
+      focused.current = document.activeElement as HTMLElement | null;
+      return { session, ended: true };
+    });
   const request = api(session.token, expire);
   if (pendingAuthorization !== null)
     return (
@@ -377,39 +433,58 @@ function App() {
         user={session.user}
       />
     );
+  function discard() {
+    location.hash = "discover";
+    set({});
+  }
   function logout() {
     void request("/logout", {}).catch(() => {});
-    location.hash = "discover";
-    expire();
+    discard();
+  }
+  function renew(next: Session) {
+    if (next.user.id !== session!.user.id) location.hash = "discover";
+    else if (!loaded.current) reset((n) => n + 1);
+    set({ session: next });
   }
   return (
-    <CatalogProvider>
-      <Resource
-        key={revision}
-        load={() =>
-          Promise.all([
-            request<Group[]>("/teams"),
-            request<Group[]>("/departments"),
-            request<Workspace["capabilities"]>("/capabilities"),
-            request<User>("/me"),
-          ])
-        }
-      >
-        {([teams, departments, capabilities, user]) => (
-          <Portal
-            {...{
-              teams,
-              departments,
-              capabilities,
-              user,
-              request,
-              logout,
-              refresh: () => reset((n) => n + 1),
+    <>
+      <div inert={ended}>
+        <CatalogProvider key={session.user.id}>
+          <Resource
+            key={revision}
+            load={() => {
+              loaded.current = false;
+              return Promise.all([
+                request<Group[]>("/teams"),
+                request<Group[]>("/departments"),
+                request<Workspace["capabilities"]>("/capabilities"),
+                request<User>("/me"),
+              ]).then((values) => {
+                loaded.current = true;
+                return values;
+              });
             }}
-          />
-        )}
-      </Resource>
-    </CatalogProvider>
+          >
+            {([teams, departments, capabilities, user]) => (
+              <Portal
+                {...{
+                  teams,
+                  departments,
+                  capabilities,
+                  user,
+                  request,
+                  logout,
+                  refresh: () => reset((n) => n + 1),
+                }}
+              />
+            )}
+          </Resource>
+        </CatalogProvider>
+      </div>
+      {ended && <Login setup={false} enter={renew} discard={discard} />}
+    </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  handBack() ? <p role="status">You can close this tab.</p> : <App />,
+);

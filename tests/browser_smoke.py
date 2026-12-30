@@ -243,6 +243,139 @@ def failed_repair(page, button, token):
     expect(page.get_by_label("Version history").locator("option:checked")).to_contain_text("v1.0.1")
 
 
+def session_renewal(page, button, token):
+    origin = page.url.split("/#", 1)[0].rstrip("/")
+    dialog = page.get_by_role("dialog")
+    content = page.locator('textarea[aria-label="SKILL.md content"]')
+    message = dialog.get_by_text("Your session ended. Sign in again to continue.", exact=True)
+
+    def end(token):
+        response = page.request.post("/api/logout", headers={"Authorization": "Bearer " + token})
+        assert response.ok
+
+    def drafts(token):
+        response = page.request.get("/api/drafts", headers={"Authorization": "Bearer " + token})
+        return response.json()
+
+    def sign_in_again(email="casey@example.org", password="temporary sample password"):
+        dialog.locator('input[name="email"]').fill(email)
+        dialog.locator('input[name="password"]').fill(password)
+        with page.expect_response("**/api/login") as response:
+            dialog.get_by_role("button", name="Sign in", exact=True).click()
+        expect(dialog).to_have_count(0)
+        return response.value.json()["token"]
+
+    def expire(token):
+        end(token)
+        button("Save draft").click()
+        message.wait_for()
+
+    page.evaluate("location.hash = 'submit'")
+    page.locator('[name="name"]').fill("Unsaved skill")
+    content.fill("Unsaved instructions")
+    before = len(drafts(token))
+    expire(token)
+    assert content.input_value() == "Unsaved instructions"
+    assert content.evaluate("node => !!node.closest('[inert]')")
+    assert dialog.get_attribute("aria-modal") == "true"
+    assert page.evaluate("""[[1, 1], [innerWidth / 2, innerHeight / 2], [innerWidth - 2, innerHeight - 2]]
+        .every(([x, y]) => document.elementFromPoint(x, y).closest('[role="dialog"]'))""")
+    page.keyboard.press("Escape")
+    for _ in range(8):
+        assert page.evaluate("!document.activeElement.closest('[inert]')")
+        page.keyboard.press("Tab")
+    expect(dialog).to_be_visible()
+    token = sign_in_again()
+    assert content.input_value() == "Unsaved instructions"
+    assert page.locator('[name="name"]').input_value() == "Unsaved skill"
+    assert len(drafts(token)) == before, "Nothing is resubmitted automatically"
+    button("Save draft").click()
+    page.get_by_text("Saved revision 1", exact=True).wait_for()
+
+    # A late rejection of the previous token leaves the new session alone.
+    held = []
+    page.route("**/api/scan", held.append, times=1)
+    with page.expect_request("**/api/scan"):
+        button("Scan package").click()
+    expire(token)
+    previous, token = token, sign_in_again()
+    with page.expect_response("**/api/scan") as late:
+        held.pop().continue_()
+    assert late.value.status == 401
+    assert late.value.request.headers["authorization"] == "Bearer " + previous
+    page.get_by_role("alert").filter(has_text="Session unavailable").first.wait_for()
+    expect(dialog).to_have_count(0)
+
+    # Single sign-on runs in another tab. A stub stands in for the identity provider.
+    provider = dict(callback="state=demo&code=mock")
+    finished = []
+
+    def start(route):
+        route.fulfill(json=dict(url=origin + provider["callback"], proof="fixture"))
+
+    def finish(route):
+        finished.append(route.request.post_data_json)
+        session = page.request.post("/api/login", data=dict(
+            email="casey@example.org", password="temporary sample password")).json()
+        finished.append(session["token"])
+        route.fulfill(json=session)
+
+    context = page.context
+    context.route("**/api/oidc", lambda route: route.fulfill(json=dict(issuer="https://id.example.org")))
+    context.route("**/api/oidc/start", start)
+    context.route("**/api/oidc/finish", finish)
+    single = dialog.get_by_role("button", name="Sign in with single sign-on", exact=True)
+    content.fill("Kept through single sign-on")
+    provider["callback"] = "/oidc/callback?state=demo&error=access_denied"
+    expire(token)
+    single.click()
+    dialog.get_by_text("Single sign-on did not complete. Please try again.", exact=True).wait_for()
+    page.evaluate("() => { window.openTab = window.open; window.open = () => null }")
+    single.click()
+    dialog.get_by_text("Allow pop-ups to sign in with single sign-on.", exact=True).wait_for()
+    page.evaluate("() => { window.open = window.openTab }")
+    # A provider page that never returns can be abandoned.
+    provider["callback"] = "/mark.svg?state=demo"
+    with page.expect_popup() as popup:
+        single.click()
+    popup.value.wait_for_url("**/mark.svg?state=demo")
+    with popup.value.expect_event("close"):
+        dialog.get_by_role("button", name="Cancel single sign-on", exact=True).click()
+    dialog.get_by_text("Single sign-on was cancelled or expired.", exact=True).wait_for()
+    assert not finished
+    provider["callback"] = "/oidc/callback?state=demo&code=mock"
+    with page.expect_popup() as popup:
+        single.click()
+    expect(dialog).to_have_count(0)
+    if not popup.value.is_closed():
+        popup.value.wait_for_event("close")
+    assert finished[0] == dict(state="demo", code="mock", proof="fixture")
+    token = finished[1]
+    assert content.input_value() == "Kept through single sign-on"
+    with page.expect_request("**/api/drafts/*") as saved:
+        button("Save draft").click()
+    assert saved.value.headers["authorization"] == "Bearer " + token
+    page.get_by_text("Saved revision 2", exact=True).wait_for()
+    for path in ("oidc", "oidc/start", "oidc/finish"):
+        context.unroute("**/api/" + path)
+
+    # Signing out from the dialog, or signing in as someone else, discards the page.
+    expire(token)
+    dialog.get_by_role("button", name="Sign out", exact=True).click()
+    expect(dialog).to_have_count(0)
+    expect(content).to_have_count(0)
+    token = sign_in(page)
+    page.evaluate("location.hash = 'submit'")
+    content.fill("Private to the first account")
+    expire(token)
+    sign_in_again("author@example.org", "sample password")
+    page.get_by_role("heading", name="Discover", exact=False).first.wait_for()
+    expect(content).to_have_count(0)
+    assert "Private to the first account" not in page.content()
+    page.evaluate("location.hash = 'submit'")
+    expect(content).to_have_value("")
+
+
 def journey(page, secret):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
@@ -638,7 +771,9 @@ def journey(page, secret):
     assert not page.get_by_role("heading", name="Analytics").count()
     page.set_viewport_size({"width": 1360, "height": 880})
     button("Sign out").click()
-    failed_repair(page, button, sign_in(page))
+    token = sign_in(page)
+    failed_repair(page, button, token)
+    session_renewal(page, button, token)
 
 
 def main():

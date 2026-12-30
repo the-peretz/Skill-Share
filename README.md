@@ -115,7 +115,7 @@ docker compose down
 
 The database and local package volumes survive shutdown. Adding `--volumes` permanently removes them and the default gateway encryption key. Keep a separate backup of that key. See [backup and upgrade instructions](docs/operations.md).
 
-**Deployment boundary.** The default Compose stack targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener and authenticates the API by its operating-system identity on the private socket. The local API owns its schema and has no database superuser privileges. The [external deployment](deployment/README.md) separates the runtime and migration roles. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again.
+**Deployment boundary.** The default Compose stack targets a trusted local host. Both host ports bind to loopback. PostgreSQL has no TCP listener and authenticates the API by its operating-system identity on the private socket. The local API owns its schema and has no database superuser privileges. The [external deployment](deployment/README.md) separates the runtime and migration roles. Do not expose this default stack to untrusted networks or mount the socket into other workloads. Sessions use bearer tokens held in browser memory. Refreshing the page requires signing in again. When a session ends, the portal covers the open page with a sign-in form. Unsaved work stays if the same account signs in again, and nothing is resubmitted automatically.
 
 ## Documentation
 
