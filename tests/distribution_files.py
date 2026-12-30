@@ -86,6 +86,10 @@ def command(home, origin, *args, **env):
                           capture_output=True, text=True, timeout=30)
 
 
+def left_paths(result):
+    return [item["path"] for item in result["left"]]
+
+
 def applied_by_040(home, address="https://old.example.org"):
     """Files and journal exactly as release 0.4.0 left them."""
     host = address.split(":", 1)[1]
@@ -214,7 +218,7 @@ class Distribution(unittest.TestCase):
                              "https://skills.example.org/mcp")
             content = npm.read_text()
             npm.write_text(content.replace("example.org", "example.net"))
-            self.assertEqual(setup("undo")["left"], [str(npm)])
+            self.assertEqual(left_paths(setup("undo")), [str(npm)])
             self.assertIn("example.net", npm.read_text())
             npm.write_text(content)
             self.assertEqual(setup("undo")["left"], [])
@@ -285,7 +289,9 @@ class Distribution(unittest.TestCase):
             claude.write_text(json.dumps(data))
             run = command(home, "https://skills.example.org", "configure", "--undo")
             self.assertEqual(run.returncode, 1, run.stderr)
-            self.assertEqual(json.loads(run.stdout)["left"], [str(claude)])
+            (left,) = json.loads(run.stdout)["left"]
+            self.assertEqual(left["path"], str(claude))
+            self.assertIn("entry was changed", left["reason"])
             self.assertEqual(json.loads(claude.read_text()), data)
             self.assertFalse(npm.exists())
             with self.assertRaises(ValueError):
@@ -295,6 +301,53 @@ class Distribution(unittest.TestCase):
             self.assertEqual(setup("undo")["left"], [])
             with self.assertRaises(ValueError):
                 setup("undo")
+
+    def test_large_claude_state(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            claude = home / ".claude.json"
+            # Larger than the other files may be, and longer still once escaped in the journal.
+            claude.write_text(json.dumps({"history": "\u00e9" * 2**21}, ensure_ascii=False))
+            configure_clients(home, "https://skills.example.org", "apply")
+            data = json.loads(claude.read_text())
+            data["projects"] = "x" * 2**21
+            claude.write_text(json.dumps(data))
+            self.assertEqual(configure_clients(home, "", "undo")["left"], [])
+            del data["mcpServers"]
+            self.assertEqual(json.loads(claude.read_text()), data)
+            claude.write_text(" " * 2**24 + "{}")
+            with self.assertRaises(ValueError):
+                configure_clients(home, "https://skills.example.org", "apply")
+
+    def test_own_line_using_the_token_variable(self):
+        from skill_share import configure_clients
+        own = "//other.example.org/:_authToken=${SKILL_SHARE_NPM_TOKEN}\n"
+        for mode in ("undo", "apply"):
+            with tempfile.TemporaryDirectory() as work:
+                home = Path(work)
+                npm = home / ".npmrc"
+                applied_by_040(home)
+                npm.write_text(npm.read_text() + own)
+                result = configure_clients(home, "https://old.example.org", mode)
+                self.assertEqual(result.get("left", []), [])
+                self.assertEqual(npm.read_text(), "color=true\n" + own)
+
+    def test_undo_after_apply_stops_on_an_edited_entry(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            claude, npm = home / ".claude.json", home / ".npmrc"
+            applied_by_040(home)
+            data = json.loads(claude.read_text())
+            data["mcpServers"]["skill-share"]["url"] = "https://mine.example.org/mcp"
+            claude.write_text(json.dumps(data))
+            lines = npm.read_text()
+            with self.assertRaises(ValueError):
+                configure_clients(home, "https://new.example.org", "apply")
+            self.assertEqual(npm.read_text(), lines)
+            self.assertEqual(left_paths(configure_clients(home, "", "undo")), [str(claude)])
+            self.assertEqual(npm.read_text(), "color=true\n")
 
     def test_apply_for_a_new_origin(self):
         from skill_share import configure_clients
@@ -376,9 +429,11 @@ class Distribution(unittest.TestCase):
             run = command(home, "https://old.example.org", "--origin", "https://old.example.org",
                           "configure", "--apply")
             self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(json.loads(run.stdout)["left"], [str(npm)])
+            (left,) = json.loads(run.stdout)["left"]
+            self.assertEqual(left["path"], str(npm))
+            self.assertIn("npm lines were changed", left["reason"])
             self.assertEqual(npm.read_text(), edited)
-            self.assertEqual(configure_clients(home, "", "undo")["left"], [str(npm)])
+            self.assertEqual(left_paths(configure_clients(home, "", "undo")), [str(npm)])
 
     def test_loopback_ignores_proxy(self):
         with tempfile.TemporaryDirectory() as work:

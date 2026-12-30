@@ -296,10 +296,13 @@ def revert(record, current):
         if not data[key] and key not in json.loads(before if before is not None else "{}"):
             del data[key]
         return None if before is None and not data else render(data)
+    removed = False
     for lines in written:
         rest = drop_lines(current, lines)
-        current = current if rest is None else rest
-    if re.search(r"(?m)^\s*@skill-share:registry\s*=|SKILL_SHARE_NPM_TOKEN", current):
+        if rest is not None:
+            current, removed = rest, True
+    # Once our own lines are gone, any other use of the registry or the token is yours.
+    if not removed and re.search(r"(?m)^\s*@skill-share:registry\s*=|SKILL_SHARE_NPM_TOKEN", current):
         raise ValueError("The Skill-Share npm lines were changed")
     return None if before is None and not current else current
 
@@ -312,12 +315,17 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
     # Index 1 is where 0.4.0 wrote npm lines. It is only cleaned up now.
     paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json", root / "npmrc"]
 
+    def size_limit(path):
+        # Claude Code keeps its own growing state in ~/.claude.json. The journal holds an
+        # escaped copy of each original file, so it needs several times that.
+        return 2**26 if path == journal else 2**24 if path == paths[0] else 2**20
+
     def read(path):
         if path.parent.is_symlink() or path.is_symlink():
             raise ValueError(f"Refusing linked configuration at {path}")
         if not path.exists():
             return None
-        if not path.is_file() or path.stat().st_size > (20 * 2**20 if path == journal else 2**20):
+        if not path.is_file() or path.stat().st_size > size_limit(path):
             raise ValueError(f"Unsupported configuration at {path}")
         return path.read_bytes().decode("utf-8")
 
@@ -353,8 +361,8 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
                 if after != current:
                     write(path, after)
                     restored.append(str(path))
-            except (OSError, ValueError):
-                left.append(str(path))
+            except (OSError, ValueError) as error:
+                left.append({"path": str(path), "reason": str(error)})
                 kept.append(record)
         if kept:
             write(journal, json.dumps(kept))
@@ -380,8 +388,8 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
             after = revert(records[1], before)
             if after != before:
                 edits.append((1, before, after))
-        except (OSError, ValueError):
-            left.append(str(paths[1]))
+        except (OSError, ValueError) as error:
+            left.append({"path": str(paths[1]), "reason": str(error)})
     moved = 1 in records and not left
     for i in (0, 3, 2) if marketplace else (0, 3):
         path = paths[i]
@@ -413,7 +421,7 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
                 raise ValueError(f"Existing Skill-Share entry differs at {path}")
             data[key]["skill-share"] = value
             after = render(data)
-        if len(after.encode()) > 2**20:
+        if len(after.encode()) > size_limit(path):
             raise ValueError(f"Updated configuration too large at {path}")
         original, expected = before, digest(after)
         if record and before != record[1]:
