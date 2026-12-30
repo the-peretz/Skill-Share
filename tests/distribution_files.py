@@ -1,13 +1,20 @@
 """Run with python3 tests/distribution_files.py."""
+from contextlib import contextmanager
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cli'))
+CLI = Path(__file__).resolve().parents[1] / 'cli'
+sys.path.insert(0, str(CLI))
 
 
 def archive(files):
@@ -16,6 +23,44 @@ def archive(files):
         for path, data in files.items():
             z.writestr(path, data)
     return {p: hashlib.sha256(d).hexdigest() for p, d in files.items()}, buffer.getvalue()
+
+
+@contextmanager
+def serve(routes):
+    """A loopback HTTP server which records each request line."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.command + " " + self.path)
+            body = routes.get(self.path)
+            self.send_response(200 if body is not None else 404)
+            self.send_header("Content-Length", str(len(body or b"")))
+            self.end_headers()
+            self.wfile.write(body or b"")
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", seen
+        finally:
+            server.shutdown()
+
+
+def command(home, origin, *args, **env):
+    """Run the installed command with a disposable home and a saved session."""
+    session = home / ".skill-share/session.json"
+    session.parent.mkdir(mode=0o700, exist_ok=True)
+    session.write_text(json.dumps({"origin": origin, "token": "sample-token", "user": "me"}))
+    session.chmod(0o600)
+    clean = {k: v for k, v in os.environ.items()
+             if not k.lower().endswith("_proxy") and k != "SKILL_SHARE_ORIGIN"}
+    return subprocess.run([sys.executable, "-B", str(CLI / "skill_share.py"), *args],
+                          env={**clean, "HOME": str(home), **env},
+                          capture_output=True, text=True, timeout=30)
 
 
 class Distribution(unittest.TestCase):
@@ -91,6 +136,23 @@ class Distribution(unittest.TestCase):
             self.assertEqual(entry["oauth"], {"clientId":"demo", "callbackPort":8123})
             configure_clients(home, "", "undo")
             self.assertEqual([path.read_text() for path in files], original)
+
+    def test_loopback_ignores_proxy(self):
+        with tempfile.TemporaryDirectory() as work:
+            with serve({"/api/me": b'{"id":"me"}'}) as (origin, direct), serve({}) as (proxy, proxied):
+                run = command(Path(work), origin, "whoami", http_proxy=proxy)
+            self.assertEqual(proxied, [])
+            self.assertEqual(direct, ["GET /api/me"])
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_remote_origin_keeps_proxy(self):
+        from unittest import mock
+        from skill_share import Client
+        from urllib.request import ProxyHandler
+        with mock.patch.dict(os.environ, {"https_proxy": "http://127.0.0.1:9"}):
+            handlers = Client("https://skills.example.org").http.handlers
+        self.assertEqual([h.proxies["https"] for h in handlers if isinstance(h, ProxyHandler)],
+                         ["http://127.0.0.1:9"])
 
     def test_origin(self):
         from skill_share import origin

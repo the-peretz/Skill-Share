@@ -2,7 +2,7 @@
 
 To install from source, replace `skill-share-client` with `./cli` in the pip command below. Use a fresh environment when switching from the original GitHub wheel because both distributions provide the same module and command.
 
-Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP.
+Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP. The CLI connects to them directly and ignores proxy settings. Other origins use the standard proxy environment variables.
 
 ```sh
 python3 -m venv .venv

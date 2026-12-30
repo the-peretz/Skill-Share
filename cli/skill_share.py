@@ -12,7 +12,7 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 import webbrowser
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
@@ -20,12 +20,12 @@ HOME = Path.home() / ".skill-share"
 CONFIG = HOME / "session.json"
 SKILLS = Path.home() / ".agents" / "skills"
 VERSION = "0.4.0"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 def origin(address):
     url = urlsplit(address)
-    if (url.scheme != "https" and not (url.scheme == "http" and url.hostname in
-                                       ("localhost", "127.0.0.1", "::1"))):
+    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in LOOPBACK):
         raise ValueError("Use HTTPS or loopback HTTP")
     if (not url.hostname or url.username is not None or url.path not in ("", "/")
             or url.query or url.fragment or re.search(r"[\\\s\x00-\x1f?#]", address) or url.port == 0):
@@ -42,7 +42,9 @@ class Client:
     def __init__(self, address, token=None):
         self.address = origin(address)
         self.token = token
-        self.http = build_opener(NoRedirect())
+        # A proxy cannot reach this machine's loopback and would see the bearer in clear text.
+        direct = [ProxyHandler({})] if urlsplit(self.address).hostname in LOOPBACK else []
+        self.http = build_opener(NoRedirect(), *direct)
 
     def request(self, path, method="GET", body=None, binary=False):
         headers = {"Content-Type": "application/json"}
