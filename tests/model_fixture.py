@@ -21,7 +21,7 @@ class Fixture(BaseHTTPRequestHandler):
             assert body["model"] in ("fixture", "strict") and "Authorization" not in self.headers
         # "strict" mimics models that refuse the older request parameters.
         if body["model"] == "strict" and ("max_tokens" in body or "temperature" in body):
-            self.send_error(400, "Unsupported parameter")
+            self.send_error(400, "Unsupported parameter: max_tokens")
             return
         limit = body["max_completion_tokens" if body["model"] == "strict" else "max_tokens"]
         system, user = body["messages"]

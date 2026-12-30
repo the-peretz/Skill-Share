@@ -133,7 +133,9 @@ class AnswerTooLong(ValueError):
 completion_form: set[tuple[str, str]] = set()
 
 
-async def complete(connection, instruction, prompt, limit=512):
+async def complete(connection, instruction, prompt, limit=None):
+    """Ask for a short answer, or pass limit to ask for a long one."""
+    long, limit = limit is not None, limit or 512
     original = connection.endpoint()
     data = {"model": connection.model, "messages": [{"role": "system", "content": instruction},
                                                     {"role": "user", "content": prompt}]}
@@ -141,7 +143,7 @@ async def complete(connection, instruction, prompt, limit=512):
     if connection.key:
         headers["Authorization"] = "Bearer " + connection.key
     # Long answers take longer to write and need more room once escaped as JSON.
-    seconds, size = (240, 512 * 1024) if limit > 512 else (30, 65536)
+    seconds, size = (240, 512 * 1024) if long else (30, 65536)
     known = (connection.base_url, connection.model)
     first = known in completion_form
     async with asyncio.timeout(seconds):
@@ -154,7 +156,15 @@ async def complete(connection, instruction, prompt, limit=512):
                 async with client.stream("POST", target, json={**data, **options}, headers=headers,
                                          extensions={"sni_hostname": original.host}) as response:
                     if response.status_code == 400 and newer == first:
-                        continue
+                        # Read a little of the error, only to see whether it refuses our parameters.
+                        error = bytearray()
+                        async for part in response.aiter_raw():
+                            error.extend(part)
+                            if len(error) >= 4096:
+                                break
+                        if any(name in error[:4096] for name in
+                               (b"max_tokens", b"max_completion_tokens", b"temperature")):
+                            continue
                     if response.status_code != 200:
                         raise ValueError()
                     raw = bytearray()
@@ -163,7 +173,9 @@ async def complete(connection, instruction, prompt, limit=512):
                         if len(raw) > size:
                             raise ValueError()
                 break
-    (completion_form.add if newer else completion_form.discard)(known)
+    # Long calls can be refused for their size, so they do not decide how evaluation is asked.
+    if not long:
+        (completion_form.add if newer else completion_form.discard)(known)
     body = json.loads(raw)
     choice, = body["choices"]
     if choice["finish_reason"] == "length":
@@ -176,6 +188,9 @@ async def complete(connection, instruction, prompt, limit=512):
             raise AnswerTooLong()
     message = choice["message"]
     content = message["content"]
+    # Without that count, allow eight characters for each token.
+    if newer and reasoning is None and isinstance(content, str) and len(content) > limit * 8:
+        raise AnswerTooLong()
     if (choice["finish_reason"] != "stop" or message["role"] != "assistant"
             or not isinstance(content, str) or not content.strip()
             or (connection.key and connection.key in content)):

@@ -109,7 +109,7 @@ async def limits_and_parameters():
         assert str(result) == "The answer was longer than the limit"
 
     new = gateway.Connection("http://model.invalid/v1", "newer", "")
-    refusal = 400, {"error": {"message": "private provider text"}}
+    refusal = 400, {"error": {"message": "private provider text about max_tokens"}}
     # A failed retry is not remembered, and there is only one.
     result, sent, _ = await completion([refusal, refusal], new)
     assert isinstance(result, ValueError) and "private" not in str(result) and len(sent) == 2
@@ -126,6 +126,36 @@ async def limits_and_parameters():
     # A connection that changes back is detected and remembered again.
     result, sent, _ = await completion([refusal, answer()], new)
     assert result == "OK" and sent[1]["max_tokens"] == 512
+    # Only a refusal that names a request parameter is tried again.
+    for name in ("max_tokens", "max_completion_tokens", "temperature"):
+        other = gateway.Connection("http://model.invalid/v1", name, "")
+        reply = 400, {"error": {"message": f"Unsupported parameter: '{name}'"}}
+        result, sent, _ = await completion([reply, answer()], other)
+        assert result == "OK" and len(sent) == 2
+    for body in ({}, {"error": {"message": "content rejected"}}, {"padding": "a" * 8192, "late": "temperature"}):
+        other = gateway.Connection("http://model.invalid/v1", "unrelated", "")
+        result, sent, _ = await completion([(400, body)], other)
+        assert isinstance(result, ValueError) and len(sent) == 1
+    # A long call may be tried again, but never changes the form of later short calls.
+    capped = gateway.Connection("http://model.invalid/v1", "capped", "")
+    for limit in (512, 8000):
+        result, sent, waits = await completion([refusal, answer()], capped, limit=limit)
+        assert result == "OK" and len(sent) == 2 and waits[0] > 30
+        result, sent, _ = await completion([answer()], capped)
+        assert result == "OK" and sent[0]["max_tokens"] == 512 and sent[0]["temperature"] == 0
+    # A long call does not forget a remembered form either.
+    result, sent, _ = await completion([refusal, answer()], capped)
+    result, sent, _ = await completion([refusal, answer()], capped, limit=8000)
+    assert result == "OK" and sent[1]["max_tokens"] == 8000
+    result, sent, _ = await completion([answer()], capped)
+    assert sent[0]["max_completion_tokens"] == 4608
+    # Without a reasoning count, the newer form bounds the answer by its length.
+    for usage in ({}, {"completion_tokens": 5000}):
+        for length, outcome in ((4096, str), (4097, gateway.AnswerTooLong)):
+            assert isinstance((await completion([answer("a" * length, **usage)], capped))[0], outcome)
+    reply = answer("a" * 4097, completion_tokens=800, completion_tokens_details={"reasoning_tokens": 300})
+    assert isinstance((await completion([reply], capped))[0], str)
+
     for status in (401, 429, 500):
         result, sent, _ = await completion([(status, {})], old)
         assert isinstance(result, ValueError) and len(sent) == 1
