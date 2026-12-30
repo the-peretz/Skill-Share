@@ -39,6 +39,8 @@ def serve(routes):
             self.end_headers()
             self.wfile.write(body or b"")
 
+        do_PUT = do_DELETE = do_GET
+
         def log_message(self, *args):
             pass
 
@@ -48,6 +50,27 @@ def serve(routes):
             yield f"http://127.0.0.1:{server.server_port}", seen
         finally:
             server.shutdown()
+
+
+def release(slug, text=b"ok"):
+    """Routes serving one released skill."""
+    hashes, data = archive({"SKILL.md": text})
+    return {f"/api/installs/{slug}": b'{"ok":true}',
+            f"/api/registry/{slug}/manifest": json.dumps({"slug": slug, "files": hashes}).encode(),
+            f"/api/skills/{slug}/download": data}
+
+
+def installed(home, slug, text="ok", **receipt):
+    """A copy recorded by an earlier install, by default for another deployment."""
+    target = home / ".agents/skills" / slug
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text(text)
+    state = home / ".skill-share"
+    state.mkdir(mode=0o700, exist_ok=True)
+    record = state / (slug + ".receipt.json")
+    record.write_text(json.dumps({"slug": slug, "files": {"SKILL.md": hashlib.sha256(b"ok").hexdigest()},
+                                  "origin": "https://old.example.org", "user": "me", **receipt}))
+    return target, record
 
 
 def command(home, origin, *args, **env):
@@ -64,6 +87,57 @@ def command(home, origin, *args, **env):
 
 
 class Distribution(unittest.TestCase):
+    def test_receipt_without_directory_is_ignored(self):
+        for action in ("install", "uninstall"):
+            with tempfile.TemporaryDirectory() as work, serve(release("demo")) as (origin, seen):
+                home = Path(work)
+                target, receipt = installed(home, "demo", user="other")
+                (target / "SKILL.md").unlink()
+                target.rmdir()
+                run = command(home, origin, action, "demo")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(target.exists(), action == "install")
+                self.assertEqual(receipt.exists(), action == "install")
+                if action == "install":
+                    self.assertEqual(json.loads(receipt.read_text())["origin"], origin)
+
+    def test_copy_from_another_account(self):
+        for owner in ({"user": "other"}, {"origin": "https://old.example.org"}):
+            with tempfile.TemporaryDirectory() as work, serve(release("demo")) as (origin, seen):
+                home = Path(work)
+                target, receipt = installed(home, "demo", **{"origin": origin, **owner})
+                run = command(home, origin, "install", "demo")
+                self.assertEqual(run.returncode, 1)
+                for text in (str(target), str(receipt), "skill-share uninstall demo", "move"):
+                    self.assertIn(text, run.stderr)
+                (target / "SKILL.md").write_text("mine")
+                run = command(home, origin, "uninstall", "demo")
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(str(receipt), run.stderr)
+                self.assertEqual((target / "SKILL.md").read_text(), "mine")
+                (target / "SKILL.md").write_text("ok")
+                run = command(home, origin, "uninstall", "demo")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertFalse(target.exists() or receipt.exists())
+                self.assertEqual(seen, [])  # Nothing to unsubscribe for this account.
+
+    def test_sync_continues_past_a_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            routes = {**release("first"), **release("second"),
+                      "/api/installs": b'[{"slug":"first"},{"slug":"second"}]'}
+            with serve(routes) as (origin, _):
+                target, _ = installed(home, "first", "mine", origin=origin)
+                run = command(home, origin, "sync")
+            self.assertEqual(run.returncode, 1, run.stderr)
+            first, second = json.loads(run.stdout)
+            self.assertEqual((first["slug"], first["ok"]), ("first", False))
+            self.assertIn(str(target), first["error"])
+            self.assertEqual(second["slug"], "second")
+            self.assertEqual((home / ".agents/skills/second/SKILL.md").read_text(), "ok")
+            self.assertEqual((target / "SKILL.md").read_text(), "mine")
+
+
     def test_files(self):
         from skill_share import unpack
         with tempfile.TemporaryDirectory() as d:

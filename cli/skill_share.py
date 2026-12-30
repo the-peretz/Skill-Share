@@ -21,6 +21,7 @@ CONFIG = HOME / "session.json"
 SKILLS = Path.home() / ".agents" / "skills"
 VERSION = "0.4.0"
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
+ERRORS = (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError)
 
 
 def origin(address):
@@ -161,10 +162,15 @@ def update(client, user, slug, action):
         raise ValueError("Refusing symlinked install root")
     target = SKILLS / slug
     receipt = HOME / (slug + ".receipt.json")
-    old = json.loads(receipt.read_text()) if receipt.exists() else {}
-    if old and (old["origin"], old["user"]) != (client.address, user):
-        raise ValueError("Installation belongs to another account or deployment")
     exists = target.exists() or target.is_symlink()
+    # A receipt without its directory protects nothing and is replaced or removed below.
+    old = json.loads(receipt.read_text()) if exists and receipt.exists() else {}
+    foreign = bool(old) and (old["origin"], old["user"]) != (client.address, user)
+    if foreign and (action != "uninstall" or not unchanged(target, old["files"])):
+        hint = (f"Run skill-share uninstall {slug} to remove the unmodified copy"
+                if unchanged(target, old["files"]) else "Move the directory elsewhere to keep your changes")
+        raise ValueError(f"{target} was installed by another account or deployment "
+                         f"(receipt {receipt}). {hint}, then retry")
     if exists and (not old or not unchanged(target, old["files"])):
         raise ValueError(f"Refusing to replace modified or unmanaged directory {target}")
 
@@ -179,7 +185,8 @@ def update(client, user, slug, action):
             unpack(stage, meta["files"], client.request(f"skills/{slug}/download", binary=True))
             if meta != client.request(path):
                 raise ValueError("Release changed during download")
-        if action != "sync":
+        # This account's subscriptions are not tied to another account's copy.
+        if action != "sync" and not foreign:
             client.request("installs/" + slug, "DELETE" if action == "uninstall" else "PUT")
         # Retain the original outside the temporary directory until the receipt commits.
         backup = None
@@ -358,8 +365,13 @@ def run(args):
         return [{k: s[k] for k in ("slug", "name", "description")} for s in client.request("registry")
                 if any(term in s[k].casefold() for k in ("slug", "name", "description"))]
     if command == "sync":
-        return [update(client, session["user"], skill["slug"], command)
-                for skill in client.request("installs")]
+        results = []
+        for skill in client.request("installs"):
+            try:
+                results.append(update(client, session["user"], skill["slug"], command))
+            except ERRORS as error:
+                results.append({"slug": skill["slug"], "action": command, "ok": False, "error": str(error)})
+        return results
     if command in ("install", "uninstall"):
         return update(client, session["user"], args.slug, command)
     skill = client.request("skills/" + slug_name(args.slug))
@@ -389,8 +401,11 @@ def main():
         commands.add_parser(name).add_argument("slug")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args), indent=2))
-    except (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError) as error:
+        result = run(args)
+        print(json.dumps(result, indent=2))
+        if args.command == "sync" and not all(item.get("ok", True) for item in result):
+            return 1
+    except ERRORS as error:
         result = {"ok": False, "error": str(error)}
         print(json.dumps(result), file=sys.stdout if getattr(args, "json", False) else sys.stderr)
         return 1
