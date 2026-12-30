@@ -34,6 +34,7 @@ import {
   SubmitLink,
   Title,
   useAction,
+  Visible,
 } from "./ui";
 import { Editor } from "./editor";
 
@@ -203,8 +204,12 @@ function Listing({
                   </div>
                   <ArrowUpRight />
                 </div>
-                <h3>{s.name}</h3>
-                <p>{s.description}</p>
+                <h3>
+                  <Visible text={s.name} />
+                </h3>
+                <p>
+                  <Visible text={s.description} />
+                </p>
                 {mode === "installs" && (
                   <small>
                     {s.install_sources
@@ -459,7 +464,7 @@ function Details({ w, s, origin }: { w: Workspace; s: Detail; origin: Mode }) {
           }[origin]
         }
       </a>
-      <Title title={s.name}>
+      <Title title={<Visible text={s.name} />}>
         <Refresh refresh={w.refresh} />
         {(canReview(w.user, s) || s.owner_id === w.user.id) && (
           <a className="button" href={"#edit/" + s.slug}>
@@ -470,7 +475,9 @@ function Details({ w, s, origin }: { w: Workspace; s: Detail; origin: Mode }) {
       </Title>
       <div className="stack">
         <div>
-          <p>{s.description}</p>
+          <p>
+            <Visible text={s.description} />
+          </p>
           <code>
             {s.slug} · {scope(w, s)}
           </code>
@@ -532,8 +539,12 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
       </div>
       {v.id !== s.latest.id && (
         <div>
-          <h3>{v.name}</h3>
-          <p>{v.description}</p>
+          <h3>
+            <Visible text={v.name} />
+          </h3>
+          <p>
+            <Visible text={v.description} />
+          </p>
         </div>
       )}
       {v.source && (
@@ -545,13 +556,17 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
       {v.changelog && (
         <div>
           <h3>Changelog</h3>
-          <pre>{v.changelog}</pre>
+          <pre>
+            <Visible text={v.changelog} />
+          </pre>
         </div>
       )}
       {v.feedback && (
         <div>
           <h3>Review feedback</h3>
-          <pre>{v.feedback}</pre>
+          <pre>
+            <Visible text={v.feedback} />
+          </pre>
         </div>
       )}
       {s.versions.length > 1 && (
@@ -637,7 +652,9 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
           ))}
         </select>
       </div>
-      <pre>{v.files[file]}</pre>
+      <pre>
+        <Visible text={v.files[file]} />
+      </pre>
       <Assistance key={v.id} w={w} instructions={v.files["SKILL.md"]} />
       <h3>Evaluation cases</h3>
       {v.cases.map((c, i) => (
@@ -654,9 +671,14 @@ function Inspect({ w, s, v }: { w: Workspace; s: Detail; v: Inspection }) {
               }
             />
           </div>
-          <p>{c.input}</p>
+          <p>
+            <Visible text={c.input} />
+          </p>
           <code>
-            Must contain {c.contains.map((t) => JSON.stringify(t)).join(", ")}
+            Must contain{" "}
+            <Visible
+              text={c.contains.map((t) => JSON.stringify(t)).join(", ")}
+            />
           </code>
         </div>
       ))}
@@ -755,7 +777,9 @@ function Comparison({
                   ) : content === "" ? (
                     <p>Empty file</p>
                   ) : (
-                    <pre>{content}</pre>
+                    <pre>
+                      <Visible text={content} />
+                    </pre>
                   )}
                 </div>
               ))}

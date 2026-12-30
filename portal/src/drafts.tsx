@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Workspace } from "./model";
-import { Resource, useAction } from "./ui";
+import { Resource, useAction, Visible } from "./ui";
 
 export type FileRow = { path: string; content: string };
 export type Saved = { id: string; revision: number };
@@ -120,8 +120,8 @@ export function DraftControls({
               ) : (
                 <div key={item.id} className="between">
                   <span>
-                    {item.name || item.slug || "Untitled"} · revision{" "}
-                    {item.revision} ·{" "}
+                    <Visible text={item.name || item.slug || "Untitled"} /> ·
+                    revision {item.revision} ·{" "}
                     {new Date(item.updated_at).toLocaleString()}
                   </span>
                   <button
@@ -205,7 +205,9 @@ export function BundlePreview({
           {preview.map((file) => (
             <details key={file.path}>
               <summary>{file.path}</summary>
-              <pre>{file.content}</pre>
+              <pre>
+                <Visible text={file.content} />
+              </pre>
             </details>
           ))}
           <div className="row">

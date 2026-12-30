@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Workspace } from "./model";
-import { Resource, useAction } from "./ui";
+import { Resource, useAction, Visible } from "./ui";
 type Source = {
   id: string;
   repo: string;
@@ -91,7 +91,9 @@ export function Community({
                   )}
                   {preview?.id === item.id && (
                     <>
-                      <pre>{preview.content}</pre>
+                      <pre>
+                        <Visible text={preview.content} />
+                      </pre>
                       {item.state === "approved" ? (
                         <button
                           disabled={busy}

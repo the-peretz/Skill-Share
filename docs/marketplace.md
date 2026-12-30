@@ -102,8 +102,36 @@ map. Editing the package clears the preview. Submission always runs fresh
 checks and still needs approval.
 
 The scanner hashes every file and checks for private keys, credential
-patterns, download pipelines, dynamic code, instruction overrides, selected
-control characters and the antivirus test string. Python files also undergo
+patterns, download pipelines, dynamic code, instruction overrides, non-printing
+characters and the antivirus test string. Non-printing characters include ASCII
+and C1 controls, text direction marks, zero width characters, invisible
+Mongolian, Khmer, shorthand and musical controls, Unicode tag and supplementary
+variation selector characters, a byte order mark after the start of a file, a
+variation selector directly after an ASCII letter, a Mongolian variation selector
+anywhere but directly after a Mongolian letter, and runs of joiners,
+variation selectors, soft hyphens or blank fillers. Single joiners, soft hyphens
+and variation selectors, as used in emoji and in scripts such as Persian and
+Devanagari, are otherwise accepted, as are the England, Scotland and Wales
+flags. The same rule applies to the name, description, changelog and evaluation
+cases: submission returns 422 and names the fields to correct. Existing versions
+stay readable. The portal marks hidden characters with their code points.
+
+The credential check reads text, so it cannot tell every value from a
+reference. A call, an index, `process.env.NAME` or `import.meta.env.NAME` after
+a name such as `password` is not reported. It is reported when a literal is
+supplied with it as a fallback, a lookup default, a branch of a conditional or
+the input of a common conversion such as `str` or `Buffer.from`. Other bare
+values, including attribute reads such as `settings.api_key`, are reported. A
+literal passed to any other function may be missed.
+
+A method named `eval` or `exec` is generally not reported, so regular expression
+and model methods pass. It is reported on global objects such as `window`,
+`globalThis`, `self`, `parent` and `builtins`, and on `opener`, `Kernel`,
+`binding`, `Process`, `syscall` and `unix`. A call on one of these objects under
+another name, or through a script engine's own `eval` method, may be missed.
+Any `exec(` call is reported in a file that mentions `child_process`, `shelljs`
+or `getRuntime(`.
+Python files also undergo
 syntax tree inspection for process launches and dynamic calls, including
 simple import aliases. A `python-unverified` result means the parser failed
 or hit complexity limits (including 65,536 characters or 12,000 lexical
@@ -115,6 +143,13 @@ Static checks can miss secrets or unsafe instructions and can flag legitimate
 content. Inspect every file before approval and use least privilege when
 running skills. Neither scanner nor evaluator executes the package. The
 worker rejects malformed responses, incomplete coverage and digest mismatches.
+
+Upgrading does not rescan versions that were already checked, including released
+ones. Checks still queued at the time of the upgrade use the new rules. To apply
+current rules to a checked version, submit its contents as a new version. Retry
+is only offered for the latest pending version after a failed or unavailable
+check, so it cannot recheck a version that passed or was released. A retry runs
+the current rules.
 
 The API runs one database-backed worker per process. Jobs use a five-minute
 lease with a unique claim ID and up to three automatic attempts on transient

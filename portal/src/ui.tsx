@@ -1,6 +1,51 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CircleAlert, LoaderCircle, Plus, RefreshCw } from "lucide-react";
 import type { Group } from "./model";
+import { hiddenSummary, splitHidden, codePoint } from "./hidden";
+
+// The original characters stay in the page so copied text is unchanged. The code
+// points are drawn by CSS, and each marker is isolated to contain direction marks.
+export function Visible({ text = "" }: { text?: string | null }) {
+  return splitHidden(text ?? "").map((part, i) =>
+    part.hidden ? (
+      <span
+        key={i}
+        className="hidden-char"
+        title="Non-printing characters"
+        data-code={Array.from(part.text, codePoint).join(" ")}
+      >
+        {part.text}
+      </span>
+    ) : (
+      part.text
+    ),
+  );
+}
+export function HiddenNotice({ text }: { text: string }) {
+  const { count, codes } = hiddenSummary(text);
+  return count ? (
+    <span role="status" className="hidden-notice">
+      Non-printing characters: {count} ({codes.slice(0, 12).join(", ")}
+      {codes.length > 12 ? ", …" : ""})
+    </span>
+  ) : null;
+}
+// Adds the notice to a field whose value the form, not React, holds.
+export function Noticed({
+  initial = "",
+  children,
+}: {
+  initial?: string | null;
+  children: (watch: (e: { target: { value: string } }) => void) => ReactNode;
+}) {
+  const [text, set] = useState(initial ?? "");
+  return (
+    <>
+      {children((e) => set(e.target.value))}
+      <HiddenNotice text={text} />
+    </>
+  );
+}
 
 export function ErrorMessage({ message }: { message: string }) {
   return message ? (
@@ -87,7 +132,7 @@ export function Title({
   description,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   description?: string;
   children?: ReactNode;
 }) {

@@ -13,18 +13,92 @@ import warnings
 MAX_FILE = 256 * 1024
 MAX_TOTAL = 1024 * 1024
 MAX_FILES = 64
+# Characters that change or hide text without being drawn. Single joiners, soft hyphens and
+# variation selectors stay allowed where ordinary emoji and several scripts need them.
+# portal/src/hidden.ts marks at least everything listed here.
+NON_PRINTING = (
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e"
+    r"\u2060-\u206f\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+    r"|[\u200c\u200d]{2}|[\ufe00-\ufe0f]{2}|[\u200c\u200d\ufe00-\ufe0f]{3}"
+    r"|[\u00ad\u034f\u115f\u1160\u3164\uffa0]{2}"
+    # A Mongolian letter may take one variation selector.
+    r"|[\u180b-\u180d\u180f]{2}|(?<![\u1820-\u18aa])[\u180b-\u180d\u180f]"
+    r"|(?<=[A-Za-z])[\ufe00-\ufe0f]"  # No ASCII letter has a variant form.
+    r"|(?<=[\s\S])\ufeff"  # A byte order mark may only start a file.
+)
+# The England, Scotland and Wales flags are spelled with otherwise hidden tag characters.
+TAG_FLAGS = re.compile(
+    "\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074"
+    "|\U000e0077\U000e006c\U000e0073)\U000e007f")
+SECRET_KEY = r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*"""
+SECRET = r"[\w./+=-]{8,}"
+LITERAL = r"""[bfru]{0,2}["'`]""" + SECRET
+# An unquoted value that is long enough to be a secret in itself.
+LONG = r"(?=[\w./+=-]{8})[A-Za-z_]"
+GROUP = r"(?:\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\])"
+ENV = r"(?:process|import\.meta)\.env\??\.[A-Za-z_]\w*"
+OR = r"\s*(?:or\b|\|\||\?\?)\s*"
+FALLBACK = OR + LITERAL
+# The start of a lookup that takes a default, up to where the default begins.
+DEFAULTED = (r"""(?:getenv|environ\.get|\.get|\.setdefault|\.pop)"""
+             r"""\(\s*["'][^"'\n]{0,200}["']\s*,\s*(?:(?:default|fallback)\s*=\s*)?""")
+# A call, an index or an environment variable reads a value from elsewhere,
+# unless a literal is supplied with it.
+SECRET_VALUE = "|".join((
+    r"""["']""" + SECRET,
+    # A bare value, other than a call, an index or an environment variable.
+    r"(?![A-Za-z_](?:[\w.]|\?\.)*[(\[])(?!" + ENV + r"(?![\w.+/=-]|\?\.))" + SECRET,
+    # Text running on after the closing bracket means it was not a call or an index.
+    LONG + r"(?:[\w.]|\?\.)*" + GROUP + r"(?=[\w@$%^*+~-]|![\w!@#])",
+    # Defaults handed to a lookup, which may itself be the default of another.
+    r"""(?:[\w.]|\(\)|\[["']\w{0,80}["']\])*""" + DEFAULTED
+    + r"(?:[\w.]{0,80}" + DEFAULTED + r"){0,3}" + LITERAL,
+    # Literals that are only wrapped or converted.
+    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode|Buffer\.from)\(\s*""" + LITERAL,
+    r"""[\w.]+\(\s*(?:b["']""" + SECRET + r"""|["']""" + SECRET + r"""["']\.encode\()""",
+    # A default following a subscripted type annotation.
+    r"[A-Za-z_][\w.]*\[[^=\n]{0,80}\](?:\s*\|\s*None)?\s*=\s*(?:Field\(\s*(?:default\s*=\s*)?)?" + LITERAL,
+    # Either side of a conditional expression, or the end of a chain of fallbacks.
+    LONG + r"""[^\n;]{0,160}?(?:\belse\b|\bor\b|\|\||\?\?|\s\?(?![.?])|\s:)\s*""" + LITERAL,
+    # A fallback after lookups on short names.
+    r"[A-Za-z_][\w.]*(?:" + GROUP + r"[\w.]{0,80}){1,4}"
+    + r"(?:" + OR + r"[A-Za-z_][\w.]{0,80}(?:" + GROUP + r"[\w.]{0,80}){0,4}){0,3}" + FALLBACK,
+    ENV + r"!?(?:\s*(?:\|\||\?\?)\s*" + ENV + r"!?){0,4}" + FALLBACK,
+))
+# In "key: value" data a lone word in parentheses at the end of the line is part of the value.
+SECRET_DATA = SECRET_KEY + r":\s*[A-Za-z_]\w{7,}\([A-Za-z][\w-]*\)[ \t]*(?![^\r\n#])"
+# Global objects through which the builtin eval and exec are reached.
+HOLDER = r"window|globalThis|global|self|builtins|__builtins__|top|parent|frames|defaultView|contentWindow"
+# Space and comments, which may separate an object from its method.
+GAP = r"\s*(?:(?:/\*(?:[^*]|\*(?!/)){0,80}\*/|//[^\n]{0,80}\n)\s*){0,2}"
 RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
-    "dynamic-code": r"\b(?:eval|exec)\s*\(",
+    # A method named eval or exec is ordinary code, except on the objects that hold the builtin.
+    "dynamic-code": (r"(?:(?<!\.)|(?<=\.\.))\b(?:eval|exec)\s*\("
+                     r"|(?:(?<![\w$])(?:" + HOLDER + r"|opener|Kernel|binding|Process|syscall|unix)"
+                     r"""(?:\s*\[\s*["']?\w{1,40}["']?\s*\])?"""
+                     r"(?:(?:\s+as\s+[\w$]{1,40})?\s*\))?"
+                     r"""|["'`](?:""" + HOLDER + r"""|__builtin__)["'`]\s*[\])])"""
+                     + GAP + r"[?!]?\." + GAP + r"(?:eval|exec)\s*\("),
     "instruction-override": r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions\b",
-    "credential": r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[\w./+=-]{8,}|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b""",
+    "credential": (SECRET_KEY + r"[:=]\s*(?:" + SECRET_VALUE + ")|" + SECRET_DATA
+                   + r"|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b"),
     "antivirus-test": r"\bEICAR-STANDARD-ANTIVIRUS-TEST-FILE\b",
-    "control-character": r"[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]",
+    "control-character": NON_PRINTING,
 }
 PATTERNS = {name: re.compile(pattern, re.I) for name, pattern in RULES.items()}
 CODES = set(RULES) | {"python-unverified", "python-process", "download-to-shell"}
+# Process libraries whose exec method runs a command, whatever name the object is given.
+PROCESS_LIBRARY = re.compile(r"\b(?:child_process|shelljs)\b|\bgetRuntime\s*\(", re.I)
+EXEC_CALL = re.compile(r"\bexec\s*\(", re.I)
 DOWNLOAD = re.compile(r"\b(?:curl|wget)\b", re.I)
 SHELL = re.compile(r"\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z|da)?sh\b", re.I)
+
+
+def non_printing(value):
+    """Apply the file rule to a metadata field, where a byte order mark is never expected."""
+    return (value.startswith("\ufeff")
+            or bool(PATTERNS["control-character"].search(TAG_FLAGS.sub("\U0001f3f4", value))))
 
 
 def download_pipeline(text):
@@ -94,7 +168,11 @@ def analyze(files):
         total += len(data)
         if not 0 < len(name) <= 200 or len(data) > MAX_FILE or total > MAX_TOTAL or "\0" in text:
             raise ValueError("Invalid file or package size")
-        findings = {key for key, rule in PATTERNS.items() if rule.search(text)}
+        shown = TAG_FLAGS.sub("\U0001f3f4", text)
+        findings = {key for key, rule in PATTERNS.items()
+                    if rule.search(shown if key == "control-character" else text)}
+        if PROCESS_LIBRARY.search(text) and EXEC_CALL.search(text):
+            findings.add("dynamic-code")
         if download_pipeline(text):
             findings.add("download-to-shell")
         if name.lower().endswith((".py", ".pyw", ".pyi")):
