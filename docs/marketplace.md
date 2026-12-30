@@ -69,6 +69,13 @@ owners and managers can retry failed or unavailable checks on the latest
 pending version. Both checks run again. A successful retry can release an
 already approved version immediately.
 
+A `.skill` or ZIP import holds SKILL.md at the top of the archive, or everything
+inside one folder that directly holds it, as skill packagers and folder
+compression produce. The preview removes that folder from the paths. Folder
+names follow the path rules above. The `__MACOSX` folder and `.DS_Store` files
+that macOS adds are left out. They still count toward the path, size and
+512-entry checks, though not toward the 64 files.
+
 ### Scan before submitting
 
 On a POSIX system with Python 3.11 or newer, run the following from a trusted
