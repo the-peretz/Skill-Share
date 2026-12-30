@@ -97,14 +97,16 @@ checks and still needs approval.
 The scanner hashes every file and checks for private keys, credential
 patterns, download pipelines, dynamic code, instruction overrides, non-printing
 characters and the antivirus test string. Non-printing characters include ASCII
-controls, text direction marks, zero width characters, Unicode tag and
-supplementary variation selector characters, a byte order mark after the start
-of a file, and runs of joiners or variation selectors. Single joiners and
-variation selectors, as used in emoji and in scripts such as Persian and Devanagari,
-are accepted, as are the England, Scotland and Wales flags. The same rule applies
-to the name, description, changelog and evaluation cases: submission returns 422
-and names the fields to correct. Existing versions stay readable. The portal marks
-hidden characters with their code points.
+and C1 controls, text direction marks, zero width characters, invisible
+Mongolian, Khmer, shorthand and musical controls, Unicode tag and supplementary
+variation selector characters, a byte order mark after the start of a file, a
+variation selector directly after an ASCII letter, and runs of joiners,
+variation selectors, soft hyphens or blank fillers. Single joiners, soft hyphens
+and variation selectors, as used in emoji and in scripts such as Persian and
+Devanagari, are otherwise accepted, as are the England, Scotland and Wales
+flags. The same rule applies to the name, description, changelog and evaluation
+cases: submission returns 422 and names the fields to correct. Existing versions
+stay readable. The portal marks hidden characters with their code points.
 
 A credential value that is a call or an index, such as an environment lookup, is
 not reported unless a literal is supplied with it. A method named `eval` or `exec`

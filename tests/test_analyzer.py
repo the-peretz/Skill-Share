@@ -34,7 +34,9 @@ class Analysis(unittest.TestCase):
             return "control-character" in analyzer.analyze({name: text})[name]["findings"]
 
         points = (0x01, 0x1f, 0x061c, 0x180e, 0x200b, 0x200e, 0x200f, 0x202e, 0x2060, 0x2064, 0x2066,
-                  0x206f, 0xfff9, 0xfffb, 0xe0000, 0xe0041, 0xe007f, 0xe0100, 0xe0fff)
+                  0x206f, 0xfff9, 0xfffb, 0xe0000, 0xe0041, 0xe007f, 0xe0100, 0xe0fff,
+                  0x7f, 0x80, 0x85, 0x9f, 0x17b4, 0x17b5, 0x180b, 0x180d, 0x180f, 0xfff0, 0xfff8,
+                  0x1bca0, 0x1bca3, 0x1d173, 0x1d17a)
         for point in points:
             with self.subTest(point=hex(point)):
                 self.assertTrue(flagged("plain " + chr(point) + " text"))
@@ -42,14 +44,17 @@ class Analysis(unittest.TestCase):
         flag = "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"
         for text in ("a\ufeffb", "\ufeff\ufeffa", "end\ufeff", "a\ufe0f\ufe0f", "a\ufe00\ufe01b",
                      "a\u200d\u200db", "a\u200c\u200cb", "a\u200c\u200db", "a\ufe0f\u200d\ufe0fb",
-                     flag + "\U000e0041", flag[:-1], "\U0001f3f4" + "\U000e0061\U000e007f"):
+                     flag + "\U000e0041", flag[:-1], "\U0001f3f4" + "\U000e0061\U000e007f",
+                     "a\ufe00", "Z\ufe0f b", "a\u00ad\u00adb", "\u034f\u115f", "\u1160\u3164\uffa0",
+                     "\uffa0\u00ad"):
             with self.subTest(text=ascii(text)):
                 self.assertTrue(flagged(text))
         ordinary = (
             "Line\r\n\ttab", "\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466",
             "\u2764\ufe0f\u200d\U0001f525", "\u26f9\ufe0f\u200d\u2640\ufe0f", "1\ufe0f\u20e3 \u2714\ufe0f",
             "\U0001f469\U0001f3fd\u200d\U0001f4bb", flag,
-            "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937", "caf\u00e9 \u212a \u017f")
+            "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0915\u094d\u200d\u0937", "caf\u00e9 \u212a \u017f",
+            "hy\u00adphen\u00adation", "a\u034fb", "\u1100\u1160", "\u2139\ufe0f", "#\ufe0f\u20e3")
         for text in ordinary:
             with self.subTest(text=ascii(text)):
                 self.assertFalse(flagged(text))

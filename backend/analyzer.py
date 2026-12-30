@@ -13,12 +13,15 @@ import warnings
 MAX_FILE = 256 * 1024
 MAX_TOTAL = 1024 * 1024
 MAX_FILES = 64
-# Characters that change or hide text without being drawn. Single joiners and variation
-# selectors stay allowed because ordinary emoji and several scripts need them.
+# Characters that change or hide text without being drawn. Single joiners, soft hyphens and
+# variation selectors stay allowed where ordinary emoji and several scripts need them.
+# portal/src/hidden.ts marks at least everything listed here.
 NON_PRINTING = (
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f"
-    r"\ufff9-\ufffb\U000e0000-\U000e0fff]"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e"
+    r"\u2060-\u206f\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
     r"|[\u200c\u200d]{2}|[\ufe00-\ufe0f]{2}|[\u200c\u200d\ufe00-\ufe0f]{3}"
+    r"|[\u00ad\u034f\u115f\u1160\u3164\uffa0]{2}"
+    r"|(?<=[A-Za-z])[\ufe00-\ufe0f]"  # No ASCII letter has a variant form.
     r"|(?<=[\s\S])\ufeff"  # A byte order mark may only start a file.
 )
 # The England, Scotland and Wales flags are spelled with otherwise hidden tag characters.

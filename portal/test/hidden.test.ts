@@ -29,6 +29,8 @@ test("marks controls, invisible letters and encoded runs", () => {
   const points = [
     0x01, 0x1f, 0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x180e, 0x200b, 0x200f,
     0x202e, 0x2060, 0x206f, 0x3164, 0xfff9, 0xffa0, 0xe0000, 0xe0041, 0xe0100,
+    0x7f, 0x80, 0x85, 0x9f, 0x17b4, 0x17b5, 0x180b, 0x180d, 0x180f, 0xfff0,
+    0xfff8, 0x1bca0, 0x1bca3, 0x1d173, 0x1d17a,
   ];
   for (const point of points)
     assert.equal(marked("x" + String.fromCodePoint(point)).length, 1);
@@ -36,6 +38,7 @@ test("marks controls, invisible letters and encoded runs", () => {
   assert.deepEqual(marked("a\u200D\u200Cb"), ["U+200D", "U+200C"]);
   assert.deepEqual(marked("a\uFE0F\uFE0Fb"), ["U+FE0F", "U+FE0F"]);
   assert.equal(marked("a\uFE0F\u200D\uFE0Fb").length, 3);
+  assert.deepEqual(marked("a\uFE00 Z\uFE0F"), ["U+FE00", "U+FE0F"]);
 });
 
 test("leaves ordinary text, emoji and joining scripts alone", () => {
@@ -47,6 +50,7 @@ test("leaves ordinary text, emoji and joining scripts alone", () => {
     "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
     "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
     "\u0915\u094D\u200D\u0937",
+    "\u2139\uFE0F 1\uFE0F\u20E3",
   ])
     assert.deepEqual(marked(text), []);
 });
