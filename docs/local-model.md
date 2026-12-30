@@ -20,7 +20,7 @@ Existing deployments can keep setting `MODEL_BASE_URL` and `MODEL_NAME` with an 
 
 Run one API process. Migration 0009 adds an encrypted settings field to the installation record in PostgreSQL. Saving and disabling update this field and the audit log in a single transaction. The API switches the live connection after commit. If the transaction rolls back, the previous connection remains active.
 
-By default the first save generates an installation-specific Fernet encryption key at `/gateway/master.key` in the persistent API-only `gateway` volume. The file belongs to the API user (UID 10001) with mode 0600. Disabling removes the encrypted connection and leaves this encryption key in place. Protect the host and Docker access. See [backup and recovery](operations.md#gateway-key-recovery).
+By default the first save generates an installation-specific Fernet encryption key at `/gateway/master.key` in the persistent API-only `gateway` volume. The file belongs to the API user (UID 10001) with mode 0600. Disabling removes the encrypted connection and leaves this encryption key in place. Protect the host and Docker access. See [backup and recovery](operations.md#gateway-and-identity-key-recovery).
 
 For a secret manager, supply a unique Fernet key as a read-only file before the first save. Set `MODEL_ENCRYPTION_KEY_FILE` to its path inside the API container. For example, if the host file is readable by UID 10001, add this Compose override.
 

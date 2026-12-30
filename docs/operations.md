@@ -26,7 +26,7 @@ If a command fails, check disk capacity and service logs. Restart the original A
 
 ## Gateway and identity key recovery
 
-Portal-managed OIDC uses the same encryption key. Keep a separate local administrator. If the key is permanently lost, restore a backup in isolation. Clear the unreadable provider_ciphertext, truncate provider_tests, verified_bindings, sessions, devices and oidc_flows, and reconfigure the provider before allowing external access. Rotate the SCIM token and reconcile group membership with the directory before reopening a restored installation.
+Portal-managed OIDC uses the same encryption key. Keep a separate local administrator. If the key is permanently lost, restore a backup in isolation. Clear the unreadable provider_ciphertext, delete all rows from sessions, truncate provider_tests, verified_bindings, devices and oidc_flows, and reconfigure the provider before allowing external access. Rotate the SCIM token and reconcile group membership with the directory before reopening a restored installation.
 
 1. Stop the API. Restore the database with the original installation ID and verify the intended model destination before allowing outbound traffic.
 2. For a real recovery, restore the matching `gateway` volume snapshot to this installation only. Check that `/gateway/master.key` belongs to UID 10001 and has mode 0600. If using an external secret, mount the matching file read-only at the path configured by `MODEL_ENCRYPTION_KEY_FILE`.
@@ -51,7 +51,7 @@ export API_PORT=18000 WEB_PORT=13000
 docker compose up -d --build --wait db
 docker compose exec -T db pg_restore -U postgres --no-owner --no-acl --role=skillshare_owner --exit-on-error --single-transaction -d skillshare < "$backup/database.dump"
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d skillshare \
-  -c 'TRUNCATE sessions, devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL, gateway_ciphertext=NULL;' \
+  -c 'DELETE FROM sessions; TRUNCATE devices, oidc_flows; UPDATE installation SET setup_digest=NULL, setup_expires=NULL, gateway_ciphertext=NULL;' \
   -c "DO \$\$ BEGIN IF to_regclass('provider_tests') IS NOT NULL THEN TRUNCATE provider_tests, verified_bindings; UPDATE installation SET provider_ciphertext=NULL; END IF; IF to_regclass('scim_status') IS NOT NULL THEN UPDATE scim_status SET token_digest=NULL; END IF; END \$\$;"
 docker compose run --build --rm --no-deps -T api python -c 'import sys,tarfile
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as source:

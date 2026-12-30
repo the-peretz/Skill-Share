@@ -2,8 +2,10 @@
 
 import json
 from pathlib import Path
+import shlex
 import signal
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.request import Request
 import subprocess
 
@@ -17,6 +19,15 @@ def request(origin, path, body=None, token=None):
     req = Request(f"http://{origin}/api/{path}", json.dumps(body).encode() if body else None, headers)
     with HTTP.open(req, timeout=10) as response:
         return json.load(response)
+
+
+def rehearsal_sql():
+    """The SQL command from the restore rehearsal, read from the guide so they cannot drift."""
+    guide = (ROOT / "docs/operations.md").read_text().partition("## Restore rehearsal")[2].partition("\n## ")[0]
+    lines = guide.replace("\\\n", " ").splitlines()
+    command, = [line for line in lines if line.startswith("docker compose exec -T db psql ")]
+    # Undo the shell escaping of the dollar quotes, then drop "docker compose".
+    return shlex.split(command.replace("\\$", "$"))[2:]
 
 
 def recover(directory):
@@ -94,6 +105,22 @@ async def verify():
 asyncio.run(verify())
 """)
     assert sql("SELECT status FROM release_deliveries") == "failed"
+    # The rehearsal commands run last because they clear credentials and gateway settings.
+    request(origin, "device", dict(audience="cli"))
+    sql("""INSERT INTO oauth_codes(digest, portal, registration, challenge, scopes)
+        SELECT 'code', digest, 'client', 'challenge', '{}' FROM sessions LIMIT 1""")
+    assert sql("SELECT count(*) FROM oauth_codes") == "1"
+    compose(*rehearsal_sql())
+    for table in ("sessions", "oauth_codes", "devices", "oidc_flows"):
+        assert sql(f"SELECT count(*) FROM {table}") == "0", table
+    assert sql("SELECT gateway_ciphertext IS NULL AND setup_digest IS NULL FROM installation") == "t"
+    try:
+        request(origin, "skills", token=token)
+    except HTTPError as error:
+        assert error.code == 401, error.code
+    else:
+        raise AssertionError("A session survived the restore rehearsal")
+    assert request(origin, "login", credentials)["token"]
     compose(*restored, "stop", "api")
     return restored
 
