@@ -108,9 +108,19 @@ flags. The same rule applies to the name, description, changelog and evaluation
 cases: submission returns 422 and names the fields to correct. Existing versions
 stay readable. The portal marks hidden characters with their code points.
 
-A credential value that is a call or an index, such as an environment lookup, is
-not reported unless a literal is supplied with it. A method named `eval` or `exec`
-is not reported, except on `window`, `globalThis`, `global`, `self` and `builtins`.
+The credential check reads text, so it cannot tell every value from a
+reference. A call, an index, `process.env.NAME` or `import.meta.env.NAME` after
+a name such as `password` is not reported. It is reported when a literal is
+supplied with it as a fallback, a lookup default, a branch of a conditional or
+the input of a common conversion such as `str` or `Buffer.from`. Other bare
+values, including attribute reads such as `settings.api_key`, are reported. A
+literal passed to any other function may be missed.
+
+A method named `eval` or `exec` is generally not reported, so regular expression
+and model methods pass. It is reported on global objects such as `window`,
+`globalThis`, `self`, `parent` and `builtins`, and on `Kernel` and `binding`.
+Any `exec(` call is reported in a file that mentions `child_process`, `shelljs`
+or `getRuntime(`.
 Python files also undergo
 syntax tree inspection for process launches and dynamic calls, including
 simple import aliases. A `python-unverified` result means the parser failed

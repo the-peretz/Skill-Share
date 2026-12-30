@@ -28,30 +28,58 @@ NON_PRINTING = (
 TAG_FLAGS = re.compile(
     "\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074"
     "|\U000e0077\U000e006c\U000e0073)\U000e007f")
-SECRET_NAME = r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*"""
+SECRET_KEY = r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*"""
 SECRET = r"[\w./+=-]{8,}"
-# A call or an index reads a value from elsewhere, unless a literal is supplied with it.
+LITERAL = r"""["'`]""" + SECRET
+# An unquoted value that is long enough to be a secret in itself.
+LONG = r"(?=[\w./+=-]{8})[A-Za-z_]"
+GROUP = r"(?:\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\])"
+ENV = r"(?:process|import\.meta)\.env\??\.[A-Za-z_]\w*"
+FALLBACK = r"\s*(?:or\b|\|\||\?\?)\s*" + LITERAL
+# A call, an index or an environment variable reads a value from elsewhere,
+# unless a literal is supplied with it.
 SECRET_VALUE = "|".join((
     r"""["']""" + SECRET,
-    r"(?![A-Za-z_](?:[\w.]|\?\.)*[(\[])" + SECRET,
-    r"""[\w.]*(?:getenv|environ\.get)\(\s*["'][^"'\n]{0,200}["']\s*,\s*["']""" + SECRET,
-    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode)\(\s*b?["']""" + SECRET,
-    r"""[A-Za-z_][\w.]*(?:(?:\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\])[\w.]{0,80}){1,4}"""
-    r"""\s*(?:or\b|\|\||\?\?)\s*["']""" + SECRET,
+    # A bare value, other than a call, an index or an environment variable.
+    r"(?![A-Za-z_](?:[\w.]|\?\.)*[(\[])(?!" + ENV + r"(?![\w.+/=-]|\?\.))" + SECRET,
+    # Text running on after the closing bracket means it was not a call or an index.
+    LONG + r"(?:[\w.]|\?\.)*" + GROUP + r"(?=[\w@$%^*+~-]|![\w!@#])",
+    # Defaults handed to a lookup.
+    r"""(?:[\w.]|\(\)|\[["']\w{0,80}["']\])*(?:getenv|environ\.get|\.get|\.setdefault|\.pop)"""
+    r"""\(\s*["'][^"'\n]{0,200}["']\s*,\s*(?:(?:default|fallback)\s*=\s*)?""" + LITERAL,
+    # Literals that are only wrapped or converted.
+    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode|Buffer\.from)\(\s*b?""" + LITERAL,
+    r"""[\w.]+\(\s*(?:b["']""" + SECRET + r"""|["']""" + SECRET + r"""["']\.encode\()""",
+    # Either side of a conditional expression.
+    LONG + r"""[^\n;]{0,160}?(?:\belse\b|\s\?(?![.?])|\s:)\s*""" + LITERAL,
+    r"[A-Za-z_][\w.]*(?:" + GROUP + r"[\w.]{0,80}){1,4}" + FALLBACK,
+    ENV + r"!?(?:\s*(?:\|\||\?\?)\s*" + ENV + r"!?){0,4}" + FALLBACK,
 ))
+# In "key: value" data a lone word in parentheses at the end of the line is part of the value.
+SECRET_DATA = SECRET_KEY + r":\s*[A-Za-z_]\w{7,}\([A-Za-z][\w-]*\)[ \t]*(?![^\r\n#])"
+# Global objects through which the builtin eval and exec are reached.
+HOLDER = r"window|globalThis|global|self|builtins|__builtins__|top|parent|frames|defaultView|contentWindow"
+# Space and comments, which may separate an object from its method.
+GAP = r"\s*(?:(?:/\*(?:[^*]|\*(?!/)){0,200}\*/|//[^\n]{0,200}\n)\s*){0,8}"
 RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     # A method named eval or exec is ordinary code, except on the objects that hold the builtin.
     "dynamic-code": (r"(?:(?<!\.)|(?<=\.\.))\b(?:eval|exec)\s*\("
-                     r"|(?<![\w$])(?:window|globalThis|global|self|builtins|__builtins__)"
-                     r"\s*[?!]?\.\s*(?:eval|exec)\s*\("),
+                     r"|(?:(?<![\w$])(?:" + HOLDER + r"|Kernel|binding)(?:\s*\[\s*\w{1,40}\s*\])?"
+                     r"(?:(?:\s+as\s+[\w$]{1,40})?\s*\))?"
+                     r"""|["'`](?:""" + HOLDER + r"""|__builtin__)["'`]\s*[\])])"""
+                     + GAP + r"[?!]?\." + GAP + r"(?:eval|exec)\s*\("),
     "instruction-override": r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions\b",
-    "credential": SECRET_NAME + "(?:" + SECRET_VALUE + r")|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b",
+    "credential": (SECRET_KEY + r"[:=]\s*(?:" + SECRET_VALUE + ")|" + SECRET_DATA
+                   + r"|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b"),
     "antivirus-test": r"\bEICAR-STANDARD-ANTIVIRUS-TEST-FILE\b",
     "control-character": NON_PRINTING,
 }
 PATTERNS = {name: re.compile(pattern, re.I) for name, pattern in RULES.items()}
 CODES = set(RULES) | {"python-unverified", "python-process", "download-to-shell"}
+# Process libraries whose exec method runs a command, whatever name the object is given.
+PROCESS_LIBRARY = re.compile(r"\b(?:child_process|shelljs)\b|\bgetRuntime\s*\(", re.I)
+EXEC_CALL = re.compile(r"\bexec\s*\(", re.I)
 DOWNLOAD = re.compile(r"\b(?:curl|wget)\b", re.I)
 SHELL = re.compile(r"\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z|da)?sh\b", re.I)
 
@@ -132,6 +160,8 @@ def analyze(files):
         shown = TAG_FLAGS.sub("\U0001f3f4", text)
         findings = {key for key, rule in PATTERNS.items()
                     if rule.search(shown if key == "control-character" else text)}
+        if PROCESS_LIBRARY.search(text) and EXEC_CALL.search(text):
+            findings.add("dynamic-code")
         if download_pipeline(text):
             findings.add("download-to-shell")
         if name.lower().endswith((".py", ".pyw", ".pyi")):

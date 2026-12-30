@@ -73,7 +73,16 @@ class Analysis(unittest.TestCase):
                 'api_key=os.environ.get("OPENAI_API_KEY", "")', 'client_secret: process.env["CLIENT_SECRET"]',
                 "const apiKey = process.env?.[name]", "access_token = response?.json()",
                 'password = str(os.environ["DB_PASSWORD"])', "password = generate_password(length=32)",
-                'api_key = os.getenv("OPENAI_API_KEY") or getpass.getpass()'):
+                'api_key = os.getenv("OPENAI_API_KEY") or getpass.getpass()',
+                "const apiKey = process.env.OPENAI_API_KEY", "apiKey: process.env.OPENAI_API_KEY,",
+                "const apiKey = process.env?.OPENAI_API_KEY;", "const apiKey = process.env.OPENAI_API_KEY!",
+                "const apiKey = import.meta.env.VITE_OPENAI_API_KEY",
+                'const apiKey = process.env.OPENAI_API_KEY || ""', 'api_key = os.environ["X"]',
+                'access_token = response.json()["access_token"]!;', "password = generate_password(seed)",
+                "password: Optional[str] = None", "password: Optional[str]", "apiKey: decryptValue(blob),",
+                'password = config.get("password")', 'password = os.getenv("X") if x else None',
+                'password = getpass.getpass("Password for database")', 'api_key = st.secrets["OPENAI"]',
+                "password = Buffer.from(process.env.PASSWORD, 'base64')"):
             with self.subTest(text=text):
                 self.assertFalse(flagged(text))
         for text in (
@@ -87,6 +96,28 @@ class Analysis(unittest.TestCase):
                 'password = os.getenv("X") or "literal-default-secret"',
                 'access_token = response.json()["t"] or "literal-default-secret"',
                 'const apiKey = config["k"] || "literal-default-secret"',
+                'password = Buffer.from("bGl0ZXJhbC1zZWNyZXQ=", "base64")',
+                'password = config.get("password", "literal-secret-value")',
+                'password = config.get("password", fallback="literal-secret-value")',
+                'password = response.json().get("password", "literal-secret-value")',
+                'password = os.environ.setdefault("X", "literal-secret-value")',
+                'password = os.getenv("X", default="literal-secret-value")',
+                'password = settings["password"] if x else "literal-secret-value"',
+                'password = getpass.getpass() if tty else "literal-secret-value"',
+                'const password = isProduction() ? "literal-secret-value" : other',
+                'const password = isProduction() ? other : "literal-secret-value"',
+                'password = hashlib.sha256("literal-secret-value".encode())',
+                'password = base64.b64decode(b"c3ludGhldGljCg==")',
+                "password: hunter2hunter2(prod)", "password: hunter2hunter2(prod)\nuser: a",
+                "password: s3cretPass[word]99", "password=correct.horse(battery)staple",
+                'const apiKey = process.env.OPENAI_API_KEY || "literal-secret-value"',
+                "const apiKey = process.env.OPENAI_API_KEY ?? 'literal-secret-value'",
+                "const apiKey = process.env.OPENAI_API_KEY || `literal-secret-value`",
+                'const apiKey = import.meta.env.VITE_KEY || "literal-secret-value"',
+                'const apiKey = process.env.A || process.env.B || "literal-secret-value"',
+                'const apiKey = process.env.A ? process.env.A : "literal-secret-value"',
+                "api_key = settings.openai_api_key", "api_key=self.api_key",
+                "api_key = process.env.nested.value", "api_key = environment.process.env.NAME",
                 "AKIA" + "A" * 16, "ghp_" + "a" * 36):
             with self.subTest(text=text):
                 self.assertTrue(flagged(text))
@@ -106,6 +137,27 @@ class Analysis(unittest.TestCase):
                      "Then stop. eval(x)", "a = eval(x)"):
             with self.subTest(text=text):
                 self.assertTrue(flagged(text))
+        for text in (
+                "child_process.exec(cmd)", "require('child_process').exec(cmd)",
+                'const cp = require("child_process"); cp.exec(cmd)',
+                'import * as cp from "node:child_process";\ncp\n  .exec (cmd)',
+                'const shell = require("shelljs"); shell.exec(cmd)', "Runtime.getRuntime().exec(cmd)",
+                "Kernel.exec(cmd)", "Kernel.eval(cmd)", "binding.eval(code)", "top.eval(x)", "parent.eval(x)",
+                "frames.eval(x)", "frames[0].eval(x)", "(window).eval(x)", "(window as any).eval(x)",
+                'window["window"].eval(x)', "window?.['self']?.eval(x)", "window/**/.eval(x)",
+                "window /* a * b */ /* c */ .eval(x)", "window // note\n  .eval(x)", "window./**/eval(x)",
+                "document.defaultView.eval(x)", "iframe.contentWindow.eval(x)", "iframe.contentWindow!.eval(x)",
+                'importlib.import_module("builtins").exec(code)', 'sys.modules["builtins"].exec(code)',
+                "__import__('builtins').eval(code)"):
+            for name in ("a.js", "a.py", "SKILL.md"):
+                with self.subTest(text=text, name=name):
+                    self.assertTrue(flagged(text, name))
+        for text in ("this.eval(x)", 'const {spawn} = require("child_process"); spawn("ls")',
+                     "Runtime.getRuntime().availableProcessors(); pattern.matcher(s)",
+                     "my_child_process_pool.run(); pattern.exec(line)", "stop.eval()", "rebinding.eval()",
+                     "/\\s*/.exec(text)", 'x = lookup["name"].exec(y)'):
+            with self.subTest(text=text):
+                self.assertFalse(flagged(text))
         for code in ("import builtins as b\nb.eval('1')", "from builtins import eval as run\nrun('1')",
                      "from builtins import exec as run\nrun('1')"):
             with self.subTest(code=code):
@@ -113,7 +165,11 @@ class Analysis(unittest.TestCase):
 
     def test_rules_stay_linear(self):
         texts = ["password=" * 29000 + "(", "password=" + "a." * 100000, "password=os.getenv('" * 12000,
-                 "password=a()" * 20000, "window " * 30000, "window" + " " * 200000, "\u200d a" * 50000]
+                 "password=a()" * 20000, "window " * 30000, "window" + " " * 200000, "\u200d a" * 50000,
+                 "//top\n" * 40000, "window/*" * 30000, "top/**/" * 30000, "password=a.getenv if " * 11000,
+                 "password=abcdefgh ? " * 12000, "password=abcdefgh(a)" * 12000, "password=process.env.a||" * 10000,
+                 "password:abcdefgh(a)#" * 11000, "password=a()" + "a.get(" * 40000, "a\ufe0f" * 30000,
+                 "child_process " * 18000]
         script = ("import json,sys; sys.path.insert(0, sys.argv[1]); import analyzer\n"
                   "for text in json.load(sys.stdin): analyzer.analyze({'a.txt': text})")
         subprocess.run([sys.executable, "-I", "-c", script, str(SCRIPT.parent)], input=json.dumps(texts),
