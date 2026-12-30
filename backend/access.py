@@ -44,7 +44,8 @@ class Policy(Input):
     binding_claim: str = Field(default="", pattern=r"^[a-zA-Z0-9_:-]*$", max_length=128)
     create_users: bool = False
     allow_multiple_departments: bool = False
-    enroll: list[UUID] = Field(default_factory=list, max_length=1000)
+    enroll: list[UUID] = Field(default_factory=list, max_length=1000)  # Accounts to add.
+    release: list[UUID] = Field(default_factory=list, max_length=1000)  # Return to local control.
     confirm_admin: bool = False
     confirm_binding: bool = False
 
@@ -138,7 +139,7 @@ async def drop_group(conn, group_id):
 
 async def store(conn, policy):
     await query(conn, """UPDATE installation SET access_policy=:p,
-        access_revision=access_revision+1""", p=policy.model_dump_json())
+        access_revision=access_revision+1""", p=policy.model_dump_json(exclude={"enroll", "release"}))
 
 
 async def directory(conn):
@@ -154,8 +155,10 @@ async def status(session=Depends(recovery)):
 
 
 async def impact(conn, p):
-    if p.mode != "oidc" and (p.enroll or p.create_users or any(r.admin for r in p.rules)):
-        raise HTTPException(422, "Only OIDC-only policies can create or enroll users or map administrators")
+    if p.mode != "oidc" and (p.enroll or p.release or p.create_users or any(r.admin for r in p.rules)):
+        raise HTTPException(422, "Only OIDC-only policies can create, enroll or release users or map administrators")
+    if set(p.enroll) & set(p.release):
+        raise HTTPException(422, "Enroll or release each account, not both")
     if p.binding_claim and (p.mode != "combined" or not p.confirm_binding or
                             p.binding_claim.lower() in {"email", "name", "preferred_username", "upn"}):
         raise HTTPException(422, "Confirm the same immutable identifier on both channels")
@@ -180,13 +183,18 @@ async def impact(conn, p):
     result = []
     if set(p.enroll) - {row.id for row in rows}:
         raise HTTPException(422, "Unknown account")
+    if set(p.release) - {row.id for row in rows if row.managed_by == "oidc"}:
+        raise HTTPException(422, "Release only OIDC-enrolled accounts")
     for row in rows:
         mode = "local"
         if p.mode in ("combined", "scim") and row.provisioned:
             if row.is_admin:
                 raise HTTPException(409, "Keep an independent local administrator and demote legacy SCIM administrators first")
             mode = p.mode
-        if row.id in p.enroll:
+        if p.mode == "oidc" and row.managed_by == "oidc":
+            if row.id not in p.release:
+                mode = "oidc"
+        elif row.id in p.enroll:
             if row.provisioned or (row.is_admin and row.managed_by == "local") or not row.linked:
                 raise HTTPException(422, "Enroll only linked, non-directory, non-recovery users")
             mode = "oidc"
@@ -209,7 +217,10 @@ async def update(body: Change, session=Depends(recovery)):
         if rev != body.revision:
             raise HTTPException(409, "Policy changed. Reload and preview again.")
         changes = await impact(conn, p)
-        key = ident.digest(json.dumps([rev, p.model_dump(mode="json"), changes], sort_keys=True)).hex()
+        # Accounts staying enrolled only sign in again. Leave them out of the key so
+        # that first sign-ins between preview and apply do not invalidate it.
+        reviewed = [c for c in changes if not c["before"] == c["after"] == "oidc"]
+        key = ident.digest(json.dumps([rev, p.model_dump(mode="json"), reviewed], sort_keys=True)).hex()
         if not body.preview:
             return dict(preview=key, changes=changes)
         if body.preview != key:

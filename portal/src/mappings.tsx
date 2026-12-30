@@ -17,6 +17,7 @@ type Policy = {
   create_users: boolean;
   allow_multiple_departments: boolean;
   enroll: string[];
+  release: string[];
   confirm_admin: boolean;
   confirm_binding: boolean;
   revision: number;
@@ -59,6 +60,9 @@ export function Mappings({
   const { groups, ...initial } = policy;
   const [p, set] = useState<Policy>({
     ...initial,
+    // Send only changes: accounts left out keep their current control.
+    enroll: [],
+    release: [],
     confirm_admin: false,
     confirm_binding: false,
   });
@@ -71,6 +75,10 @@ export function Mappings({
 
     set({ ...p, ...fields });
   }
+  function signsInAgain(c: Preview["changes"][number]) {
+    return c.before === "oidc" && c.after === "oidc";
+  }
+  const again = preview?.changes.filter(signsInAgain) ?? [];
   function edit(index: number, change: Partial<Rule>) {
     update({
       rules: p.rules.map((r, i) => (i === index ? { ...r, ...change } : r)),
@@ -109,7 +117,8 @@ export function Mappings({
                   binding_claim: "",
                   confirm_binding: false,
                   confirm_admin: false,
-                  enroll: mode === "oidc" ? initial.enroll : [],
+                  enroll: [],
+                  release: [],
                 });
               }}
             >
@@ -203,8 +212,8 @@ export function Mappings({
               </label>
               <h3>Enroll linked accounts</h3>
               <p>
-                Select only accounts linked in Administration. Clear a selection
-                to return that account to local control.
+                Select accounts linked in Administration to enroll them. Clear
+                an enrolled account to return it to local control.
               </p>
               <div className="row">
                 {users
@@ -213,22 +222,27 @@ export function Mappings({
                       u.managed_by === "oidc" ||
                       (!u.is_admin && (u.managed_by ?? "local") === "local"),
                   )
-                  .map((u) => (
-                    <label className="row" key={u.id}>
-                      <input
-                        type="checkbox"
-                        checked={p.enroll.includes(u.id)}
-                        onChange={(e) =>
-                          update({
-                            enroll: e.target.checked
-                              ? [...p.enroll, u.id]
-                              : p.enroll.filter((id) => id !== u.id),
-                          })
-                        }
-                      />
-                      {u.email}
-                    </label>
-                  ))}
+                  .map((u) => {
+                    const field =
+                      u.managed_by === "oidc" ? "release" : "enroll";
+                    const listed = p[field].includes(u.id);
+                    return (
+                      <label className="row" key={u.id}>
+                        <input
+                          type="checkbox"
+                          checked={field === "release" ? !listed : listed}
+                          onChange={() =>
+                            update({
+                              [field]: listed
+                                ? p[field].filter((id) => id !== u.id)
+                                : [...p[field], u.id],
+                            })
+                          }
+                        />
+                        {u.email}
+                      </label>
+                    );
+                  })}
               </div>
             </>
           )}
@@ -391,23 +405,37 @@ export function Mappings({
               ? "Applying ends all sessions for these accounts. Moving to local or SCIM-only sign-in requires a fresh password. Previous subjects are reserved for manual relinking to the same account."
               : "No existing accounts affected."}
           </p>
-          {preview.changes.map((c) => (
-            <div key={c.id}>
-              <strong>{c.email}</strong>
-              <p>
-                {c.before} → {c.after} · {c.reason}
-              </p>
-              {p.rules
-                .filter((r) => c.matched.includes(r.group))
-                .map((r, i) => (
-                  <p key={i}>
-                    {groups.find((g) => g.id === r.group)?.display_name ||
-                      r.group}{" "}
-                    · {permission(w, r)}
-                  </p>
-                ))}
-            </div>
-          ))}
+          {preview.changes
+            .filter((c) => !signsInAgain(c))
+            .map((c) => (
+              <div key={c.id}>
+                <strong>{c.email}</strong>
+                <p>
+                  {c.before} → {c.after} · {c.reason}
+                </p>
+                {p.rules
+                  .filter((r) => c.matched.includes(r.group))
+                  .map((r, i) => (
+                    <p key={i}>
+                      {groups.find((g) => g.id === r.group)?.display_name ||
+                        r.group}{" "}
+                      · {permission(w, r)}
+                    </p>
+                  ))}
+              </div>
+            ))}
+          {again.length > 0 && (
+            <details>
+              <summary>
+                {again.length === 1
+                  ? "1 enrolled account signs in again"
+                  : again.length + " enrolled accounts sign in again"}
+              </summary>
+              {again.map((c) => (
+                <p key={c.id}>{c.email}</p>
+              ))}
+            </details>
+          )}
           <button
             type="button"
             className="primary"

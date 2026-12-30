@@ -70,6 +70,38 @@ async def exercise(call, token, admin, user):
     replacement = await call(groups, data, token, 201)
     assert replacement["id"] != group["id"]
     await call(groups + "/" + replacement["id"], auth=token, method="DELETE", status=204)
+    # A group write refreshes only the accounts whose membership changed.
+    import access
+    refreshed = []
+
+    async def record(conn, ids):
+        refreshed.append(sorted(str(uid) for uid in ids))
+
+    async def refreshes(*accounts, path=None, body=None, method="PATCH", expected=200):
+        refreshed.clear()
+        result = await call(path, body, token, expected, method)
+        assert refreshed == [sorted(account["value"] for account in accounts)], (method, body, refreshed)
+        return result
+
+    extra = await call(users, dict(details, userName="extra@example.org", externalId="extra-id"), token, 201)
+    third = {"value": extra["id"]}
+    add = {"op": "add", "path": "members", "value": [third]}
+    drop = {"op": "remove", "path": f'members[value eq "{extra["id"]}"]'}
+    with patch.object(access, "refresh", record):
+        synced = await refreshes(member, path=groups, body=data, method="POST", expected=201)
+        path = groups + "/" + synced["id"]
+        await refreshes(third, path=path, body={"Operations": [add]})
+        await refreshes(path=path, body={"Operations": [add]})
+        await refreshes(third, path=path, body={"Operations": [drop]})
+        await refreshes(path=path, body={"Operations": [{"op": "replace", "path": "displayName", "value": "Ops"}]})
+        await refreshes(member, third, path=path,
+                        body={"Operations": [{"op": "replace", "path": "members", "value": [third]}]})
+        await refreshes(member, third, path=path, body=dict(data, members=[member]), method="PUT")
+        await refreshes(member, path=path, body={"Operations": [{"op": "remove", "path": "members"}]})
+        await refreshes(member, third, path=path, body=dict(data, members=[member, third]), method="PUT")
+        # Deleting a group affects every member.
+        await refreshes(member, third, path=path, method="DELETE", expected=204)
+    await call(users + "/" + extra["id"], auth=token, method="DELETE", status=204)
     info = await call(status, auth=admin)
     assert info["last_group_sync"] and info["last_change"] and info["last_error"]
     assert token not in str(info) and "directory@example.org" not in str(info)

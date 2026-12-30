@@ -115,6 +115,70 @@ async def managed(call, client, admin, token, user, login):
     await asyncio.sleep(1.05)
     await login(403, resume=later)
     await call("/api/me", auth=member, status=401)
+
+    async def change_for(rules=oidc_rules, **options):
+        return dict(mode="oidc", rules=rules, create_users=True, allow_multiple_departments=True,
+                    revision=(await call(endpoint, auth=admin))["revision"], **options)
+
+    async def apply(change):
+        preview = await call(endpoint, change, admin)
+        await call(endpoint, dict(change, preview=preview["preview"]), admin)
+        return preview["changes"]
+
+    async def enrolled():
+        return set((await call(endpoint, auth=admin))["enroll"])
+
+    async def account(identity_claims):
+        session = await login(200, groups=["developers"], **identity_claims)
+        return (await call("/api/me", auth=session))["id"], session
+
+    managed_id, session = await account(claims)
+    # A sign-up between preview and apply neither blocks the change nor is released by it.
+    newcomer = dict(email="newcomer@example.org", sub="newcomer", email_verified=True)
+    pending = await change_for()
+    preview = await call(endpoint, pending, admin)
+    newcomer_id, newcomer_session = await account(newcomer)
+    await call(endpoint, dict(pending, preview=preview["preview"]), admin)
+    assert await enrolled() == {managed_id, newcomer_id}
+    for stale in (session, newcomer_session):
+        await call("/api/me", auth=stale, status=401)
+    newcomer_session = (await account(newcomer))[1]
+    # A client that lists only the accounts it knows about leaves the others enrolled.
+    changes = await apply(await change_for(enroll=[managed_id]))
+    assert all(c["before"] == c["after"] == "oidc" for c in changes)
+    assert await enrolled() == {managed_id, newcomer_id}
+    await call("/api/me", auth=newcomer_session, status=401)
+    await account(newcomer)
+    local_admin = (await call("/api/me", auth=admin))["id"]
+    for invalid in (dict(enroll=[newcomer_id], release=[newcomer_id]), dict(release=[local_admin]),
+                    dict(release=[group["id"]])):
+        await call(endpoint, await change_for(**invalid), admin, 422)
+    await call(endpoint, dict(mode="manual", rules=[], release=[newcomer_id],
+                              revision=(await change_for())["revision"]), admin, 422)
+    # Releasing is explicit and affects only the named account.
+    changes = await apply(await change_for(release=[newcomer_id]))
+    assert {c["id"]: c["after"] for c in changes} == {managed_id: "oidc", newcomer_id: "local"}
+    assert await enrolled() == {managed_id}
+    await login(403, groups=["developers"], **newcomer)
+    async with engine.connect() as conn:
+        stored = (await query(conn, "SELECT access_policy::jsonb FROM installation")).scalar()
+    assert not {"enroll", "release"} & set(stored)
+    # Limits apply to the requested changes, not to the number of enrolled accounts.
+    async with engine.begin() as conn:
+        bulk = [str(i) for i in (await query(conn, """INSERT INTO users(name,email,password_hash,managed_by,granted)
+            SELECT 'Bulk', 'bulk' || n || '@example.org', 'unused', 'oidc', false
+            FROM generate_series(1,1000) n RETURNING id""")).scalars()]
+    assert await enrolled() == {managed_id, *bulk}
+    await call(endpoint, await change_for(release=[managed_id, *bulk]), admin, 422)
+    assert len(await apply(await change_for(release=bulk[:1]))) == 1001
+    assert await enrolled() == {managed_id, *bulk[1:]}
+    async with engine.begin() as conn:
+        await query(conn, "UPDATE users SET managed_by='local' WHERE name='Bulk'")
+    # Leaving OIDC mode releases everyone, so a later sign-up calls for another preview.
+    leaving = dict(mode="manual", rules=[], revision=(await change_for())["revision"])
+    preview = await call(endpoint, leaving, admin)
+    await account(dict(email="late@example.org", sub="late", email_verified=True))
+    await call(endpoint, dict(leaving, preview=preview["preview"]), admin, 409)
     await policy("manual", [])
     async with engine.begin() as conn:
         await query(conn, "UPDATE users SET is_admin=true WHERE id=:uid", uid=uid)

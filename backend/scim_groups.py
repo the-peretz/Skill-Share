@@ -166,5 +166,5 @@ async def write(conn, request, gid=None):
     if members - previous:
         await query(conn, """INSERT INTO scim_members(group_id,user_id)
                     SELECT :gid, unnest(CAST(:added AS uuid[]))""", gid=gid, added=list(members - previous))
-    await changed(conn, gid, previous | members, action)
+    await changed(conn, gid, previous ^ members, action)
     return resource(await lookup(conn, gid))

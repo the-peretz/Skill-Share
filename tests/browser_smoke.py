@@ -206,6 +206,57 @@ def scoped_feedback(page, button):
     assert not stale, stale
 
 
+def enrollment(page):
+    """OIDC enrollment sends only the accounts to add or release."""
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    accounts = [dict(id=name, email=name + "@example.org", name=name, is_admin=False, managed_by=mode)
+                for name, mode in (("kept", "oidc"), ("leaving", "oidc"), ("joining", "local"))]
+    policy = dict(mode="oidc", rules=[], group_claim="groups", binding_claim="", create_users=True,
+                  allow_multiple_departments=False, enroll=["kept", "leaving"], release=[],
+                  confirm_admin=False, confirm_binding=False, revision=1, groups=[])
+    changes = [dict(id=name, email=name + "@example.org", before=before, after=after,
+                    reason="Sign in again", matched=[])
+               for name, before, after in (("kept", "oidc", "oidc"), ("leaving", "oidc", "local"),
+                                           ("joining", "local", "oidc"))]
+    sent = []
+
+    def simulated(route):
+        if route.request.method == "GET":
+            route.fulfill(json=policy)
+        else:
+            sent.append(route.request.post_data_json)
+            route.fulfill(json=dict(preview="fixture", changes=changes))
+
+    def people(route):
+        route.fulfill(json=accounts)
+
+    page.route("**/api/access/policy", simulated)
+    page.route("**/api/users", people)
+    button("Mappings").click()
+    page.get_by_label("joining@example.org").check()
+    page.get_by_label("leaving@example.org").uncheck()
+    assert page.get_by_label("kept@example.org").is_checked()
+    button("Preview changes").click()
+    button("Apply changes").wait_for()
+    assert sent[-1]["enroll"] == ["joining"] and sent[-1]["release"] == ["leaving"], sent[-1]
+    assert page.get_by_text("oidc → local", exact=False).is_visible()
+    summary = page.get_by_text("1 enrolled account signs in again", exact=True)
+    assert not page.locator("details").get_by_text("kept@example.org").is_visible()
+    summary.click()
+    assert page.locator("details").get_by_text("kept@example.org").is_visible()
+    # Undoing a selection leaves nothing to change.
+    page.get_by_label("joining@example.org").uncheck()
+    page.get_by_label("leaving@example.org").check()
+    button("Preview changes").click()
+    button("Apply changes").wait_for()
+    assert sent[-1]["enroll"] == [] and sent[-1]["release"] == [], sent[-1]
+    page.unroute("**/api/access/policy", simulated)
+    page.unroute("**/api/users", people)
+    button("Provisioning").click()
+
+
 def journey(page, secret):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
@@ -256,6 +307,7 @@ def journey(page, secret):
     assert check.ok and check.json()["totalResults"] == 0
     page.set_viewport_size({"width": 390, "height": 844})
     layout()
+    enrollment(page)
     button("Mappings").click()
     assert bearer not in page.content()
     button("Preview changes").click()
