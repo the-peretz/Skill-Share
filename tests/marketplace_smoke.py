@@ -163,6 +163,16 @@ def exercise():
     compose("exec", "-T", "api", "chmod", "700", "/packages")
     assert sql("SELECT count(*) FROM skills") == "0"
     call("skills", owner, dict(body, changelog="x" * 4097), 422)
+    tag, case = "\U000e0041", body["cases"][0]
+    for field, changes in (
+            ("name", dict(name="Summary" + tag)),
+            ("description", dict(description="Meeting\u200b notes")),
+            ("changelog", dict(changelog="Initial" + tag + " release")),
+            ("cases.0.input", dict(cases=[dict(case, input=case["input"] + tag)])),
+            ("cases.0.contains.0", dict(cases=[dict(case, contains=["Mi\u2060ra"])]))):
+        detail = call("skills", owner, dict(body, **changes), 422)["detail"]
+        assert field in detail and "non-printing" in detail, detail
+    assert sql("SELECT count(*) FROM skills") == "0"
     first = submit("1.0.0", changelog="Initial release")
     call(first + "/review", admin, {"decision": "approved", "feedback": "x" * 4097}, 422)
     device = call("device", body={"audience": "cli"})

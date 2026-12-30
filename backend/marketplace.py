@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy.exc import IntegrityError
 
+from analyzer import non_printing
 import checks
 import gateway
 import connectors
@@ -75,6 +76,17 @@ class Submission(Package):
         if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", self.slug):
             raise ValueError("Reserved skill slug")
         return self
+
+
+def require_printable(body):
+    """Metadata is not scanned with the package, so refuse hidden characters before saving it."""
+    fields = [("name", body.name), ("description", body.description), ("changelog", body.changelog or "")]
+    for i, case in enumerate(body.cases):
+        fields.append((f"cases.{i}.input", case.input))
+        fields.extend((f"cases.{i}.contains.{j}", phrase) for j, phrase in enumerate(case.contains))
+    hidden = [field for field, value in fields if non_printing(value)]
+    if hidden:
+        raise HTTPException(422, "Remove non-printing characters from " + ", ".join(hidden) + ".")
 
 
 class Review(identity.Input):
@@ -275,6 +287,7 @@ def require_failed(version, source):
 async def submit(body: Submission, user=Depends(identity.current_user)):
     if not in_scope(user, body.team_id, body.department_id):
         raise HTTPException(403, "Membership required")
+    require_printable(body)
     vid = uuid4()
     try:
         async with engine.begin() as conn:

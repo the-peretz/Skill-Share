@@ -95,8 +95,18 @@ map. Editing the package clears the preview. Submission always runs fresh
 checks and still needs approval.
 
 The scanner hashes every file and checks for private keys, credential
-patterns, download pipelines, dynamic code, instruction overrides, selected
-control characters and the antivirus test string. Python files also undergo
+patterns, download pipelines, dynamic code, instruction overrides, non-printing
+characters and the antivirus test string. Non-printing characters include ASCII
+controls, text direction marks, zero width characters, Unicode tag and
+supplementary variation selector characters, a byte order mark after the start
+of a file, and runs of joiners or variation selectors. Single joiners and
+variation selectors, as used in emoji and in scripts such as Persian and Devanagari,
+are accepted, as are the England, Scotland and Wales flags. The same rule applies
+to the name, description, changelog and evaluation cases: submission returns 422
+and names the fields to correct. Existing versions stay readable. The portal marks
+hidden characters with their code points.
+
+Python files also undergo
 syntax tree inspection for process launches and dynamic calls, including
 simple import aliases. A `python-unverified` result means the parser failed
 or hit complexity limits (including 65,536 characters or 12,000 lexical

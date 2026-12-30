@@ -13,18 +13,36 @@ import warnings
 MAX_FILE = 256 * 1024
 MAX_TOTAL = 1024 * 1024
 MAX_FILES = 64
+# Characters that change or hide text without being drawn. Single joiners and variation
+# selectors stay allowed because ordinary emoji and several scripts need them.
+NON_PRINTING = (
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f"
+    r"\ufff9-\ufffb\U000e0000-\U000e0fff]"
+    r"|[\u200c\u200d]{2}|[\ufe00-\ufe0f]{2}|[\u200c\u200d\ufe00-\ufe0f]{3}"
+    r"|(?<=[\s\S])\ufeff"  # A byte order mark may only start a file.
+)
+# The England, Scotland and Wales flags are spelled with otherwise hidden tag characters.
+TAG_FLAGS = re.compile(
+    "\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074"
+    "|\U000e0077\U000e006c\U000e0073)\U000e007f")
 RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     "dynamic-code": r"\b(?:eval|exec)\s*\(",
     "instruction-override": r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions\b",
     "credential": r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[\w./+=-]{8,}|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b""",
     "antivirus-test": r"\bEICAR-STANDARD-ANTIVIRUS-TEST-FILE\b",
-    "control-character": r"[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]",
+    "control-character": NON_PRINTING,
 }
 PATTERNS = {name: re.compile(pattern, re.I) for name, pattern in RULES.items()}
 CODES = set(RULES) | {"python-unverified", "python-process", "download-to-shell"}
 DOWNLOAD = re.compile(r"\b(?:curl|wget)\b", re.I)
 SHELL = re.compile(r"\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z|da)?sh\b", re.I)
+
+
+def non_printing(value):
+    """Apply the file rule to a metadata field, where a byte order mark is never expected."""
+    return (value.startswith("\ufeff")
+            or bool(PATTERNS["control-character"].search(TAG_FLAGS.sub("\U0001f3f4", value))))
 
 
 def download_pipeline(text):
@@ -94,7 +112,9 @@ def analyze(files):
         total += len(data)
         if not 0 < len(name) <= 200 or len(data) > MAX_FILE or total > MAX_TOTAL or "\0" in text:
             raise ValueError("Invalid file or package size")
-        findings = {key for key, rule in PATTERNS.items() if rule.search(text)}
+        shown = TAG_FLAGS.sub("\U0001f3f4", text)
+        findings = {key for key, rule in PATTERNS.items()
+                    if rule.search(shown if key == "control-character" else text)}
         if download_pipeline(text):
             findings.add("download-to-shell")
         if name.lower().endswith((".py", ".pyw", ".pyi")):
