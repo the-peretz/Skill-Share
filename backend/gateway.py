@@ -62,7 +62,8 @@ def cipher(*, create=False):
 
 
 async def configure(conn):
-    global active, managed
+    global active, managed, LONG_ANSWER
+    LONG_ANSWER = output_limit()
     base, model = os.getenv("MODEL_BASE_URL", ""), os.getenv("MODEL_NAME", "")
     key = secret("MODEL_API_KEY")
     managed = bool(base or model or key)
@@ -120,8 +121,15 @@ async def destination(connection):
     return url.copy_with(host=answers[0][4][0])
 
 
-# Output tokens requested for drafts, reviews and replacement files.
+# Output tokens requested for drafts, reviews and replacement files. Set by configure().
 LONG_ANSWER = 8000
+
+
+def output_limit():
+    value = os.getenv("MODEL_MAX_OUTPUT_TOKENS") or "8000"
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 512 <= int(value) <= 32000:
+        raise RuntimeError("Set MODEL_MAX_OUTPUT_TOKENS to a whole number from 512 to 32000")
+    return int(value)
 
 
 class AnswerTooLong(ValueError):

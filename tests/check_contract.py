@@ -61,6 +61,7 @@ async def changed_gateway():
 asyncio.run(changed_gateway())
 
 import json
+import os
 import httpx
 
 
@@ -162,3 +163,20 @@ async def limits_and_parameters():
 
 
 asyncio.run(limits_and_parameters())
+
+
+async def output_setting():
+    for value, expected in (("", 8000), ("512", 512), ("32000", 32000)):
+        with patch.dict(os.environ, {"MODEL_MAX_OUTPUT_TOKENS": value}):
+            assert gateway.output_limit() == expected
+    for value in ("511", "32001", "-1", "8e3", "8_000", " 900", "many"):
+        with patch.dict(os.environ, {"MODEL_MAX_OUTPUT_TOKENS": value}):
+            try:
+                await gateway.configure(None)
+            except RuntimeError as error:
+                assert "MODEL_MAX_OUTPUT_TOKENS" in str(error)
+                continue
+            raise AssertionError("Invalid output limit was accepted")
+
+
+asyncio.run(output_setting())
