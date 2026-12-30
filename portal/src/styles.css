@@ -754,3 +754,10 @@ footer svg {
 .identity input {
   min-width: 0;
 }
+.reauth {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--canvas);
+}

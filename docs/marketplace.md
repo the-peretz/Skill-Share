@@ -25,7 +25,10 @@ and choose **Restore as new version**. The editor starts with that version's
 name, description, files and cases. Check the contents, enter an unused version
 number and submit. The current release stays available until the new submission
 passes checks and receives approval. Use **New version** to start from the
-latest submission.
+latest submission. When that submission failed its checks, the new one is
+recorded as its repair and requires the failed version to still be the latest.
+Choose **Detach from failed version** to submit an ordinary new version
+instead, for example after a retry passed or someone else submitted.
 
 ## Independent approval
 

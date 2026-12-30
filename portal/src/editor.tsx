@@ -130,6 +130,8 @@ export function Editor({
     [base.v.scan, base.v.evaluation].includes("failed")
       ? base.v
       : undefined;
+  const [detached, setDetached] = useState(false);
+  const repairOf = detached ? undefined : (resumed?.repair_of ?? failed?.id);
   const locked = !!base || !!resumed?.source;
   const blocked = drafts.busy || upload.busy || (community && !imported);
   function scope(fields: Record<string, FormDataEntryValue>) {
@@ -156,7 +158,7 @@ export function Editor({
           ...scope(fields),
           source: locked,
           source_id: sourceId,
-          repair_of: resumed?.repair_of ?? failed?.id,
+          repair_of: repairOf,
           files,
           cases,
           revision: current?.revision,
@@ -172,6 +174,7 @@ export function Editor({
       const draft = await w.request<Resumed>("/drafts/" + id);
       setCurrent({ id: draft.id, revision: draft.revision });
       setResumed(draft);
+      setDetached(false);
       setSourceId(draft.source_id);
       setGeneration((n) => n + 1);
       setDiscarded(false);
@@ -213,14 +216,26 @@ export function Editor({
     const fields = Object.fromEntries(data);
     if (base?.s.versions.some((v) => v.version === fields.version))
       throw Error("Choose a new version number.");
-    await w.request("/skills", {
-      ...fields,
-      changelog: String(fields.changelog).trim() || null,
-      ...scope(fields),
-      ...buildPackage(files, cases),
-      repair_of: resumed?.repair_of ?? failed?.id,
-      source_id: sourceId,
-    });
+    try {
+      await w.request("/skills", {
+        ...fields,
+        changelog: String(fields.changelog).trim() || null,
+        ...scope(fields),
+        ...buildPackage(files, cases),
+        repair_of: repairOf,
+        source_id: sourceId,
+      });
+    } catch (e) {
+      if (
+        repairOf &&
+        e instanceof Error &&
+        e.message.startsWith("Checks or version changed")
+      )
+        throw Error(
+          "The failed version this draft repairs has changed. Choose Detach from failed version to submit your edits as an ordinary new version.",
+        );
+      throw e;
+    }
     location.hash = "skill/" + fields.slug;
   }
   return (
@@ -471,6 +486,22 @@ export function Editor({
                 onClick={() => setSourceId(undefined)}
               >
                 Detach community source
+              </button>
+            </div>
+          )}
+          {repairOf && (
+            <div className="inset stack">
+              <p>
+                This submission repairs a failed version. If that version has
+                passed a retry or been replaced, detach it to submit an ordinary
+                new version. Your edits will be preserved.
+              </p>
+              <button
+                type="button"
+                disabled={busy || drafts.busy || upload.busy}
+                onClick={() => setDetached(true)}
+              >
+                Detach from failed version
               </button>
             </div>
           )}
