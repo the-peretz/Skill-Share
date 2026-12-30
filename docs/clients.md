@@ -112,7 +112,7 @@ skill-share configure --undo
 
 Omit the marketplace argument unless you have a trusted GitHub repository containing a Claude Code plugin marketplace. Preview lists the files that would change. Apply adds the HTTP MCP server to ~/.claude.json, optionally registers the marketplace in ~/.claude/settings.json, and scopes npm requests for @skill-share packages to the deployment in ~/.npmrc. The default npm registry stays unchanged. Configure [MCP OAuth](oauth.md) for the client first. For npm, supply a valid CLI bearer through the SKILL_SHARE_NPM_TOKEN environment variable using a secret manager. No token is embedded in the configuration. Run `npm pack @skill-share/meeting-summary@latest --ignore-scripts` to download an accessible release.
 
-Undo requires unchanged managed files. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets. Resolve conflicts manually before retrying.
+Undo works file by file and removes only what apply wrote, so settings that Claude Code or you saved since then stay. A file whose Skill-Share entry or npm lines were changed is left as it is, listed under `left`, and the command exits with a nonzero status. Restore or remove the entry yourself, then run undo again. Run apply with a new origin to replace the entries an earlier apply wrote. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets.
 
 For [Claude Code OAuth](https://code.claude.com/docs/en/mcp), match both options to the [registered client](oauth.md). The example uses the exact callback `http://localhost:8123/callback`. Omit both options if OAuth is disabled.
 

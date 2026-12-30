@@ -86,6 +86,21 @@ def command(home, origin, *args, **env):
                           capture_output=True, text=True, timeout=30)
 
 
+def applied_by_040(home, address="https://old.example.org"):
+    """Files and journal exactly as release 0.4.0 left them."""
+    host = address.split(":", 1)[1]
+    before = {0: '{"theme":"dark"}', 1: "color=true\n"}
+    after = {0: json.dumps({"theme": "dark", "mcpServers": {"skill-share": {
+                 "type": "http", "url": address + "/mcp"}}}, indent=2) + "\n",
+             1: before[1] + f"@skill-share:registry={address}/api/registry/\n"
+                f"{host}/api/registry/:_authToken=${{SKILL_SHARE_NPM_TOKEN}}\n"}
+    for index, name in enumerate((".claude.json", ".npmrc")):
+        (home / name).write_text(after[index])
+    (home / ".skill-share").mkdir(mode=0o700, exist_ok=True)
+    (home / ".skill-share/clients-backup.json").write_text(json.dumps(
+        [(i, before[i], hashlib.sha256(after[i].encode()).hexdigest()) for i in before]))
+
+
 class Distribution(unittest.TestCase):
     def test_receipt_without_directory_is_ignored(self):
         for action in ("install", "uninstall"):
@@ -180,11 +195,11 @@ class Distribution(unittest.TestCase):
             self.assertEqual(json.loads((home / ".claude.json").read_text())["mcpServers"]["skill-share"]["url"],
                              "https://skills.example.org/mcp")
             content = npm.read_text()
-            npm.write_text("modified")
-            with self.assertRaises(ValueError):
-                setup("undo")
+            npm.write_text(content.replace("example.org", "example.net"))
+            self.assertEqual(setup("undo")["left"], [str(npm)])
+            self.assertIn("example.net", npm.read_text())
             npm.write_text(content)
-            setup("undo")
+            self.assertEqual(setup("undo")["left"], [])
             self.assertEqual(npm.read_text(), "color=true\n")
             self.assertEqual(config.read_text(), '{"theme":"dark"}')
             self.assertFalse((home / ".claude.json").exists())
@@ -210,6 +225,93 @@ class Distribution(unittest.TestCase):
             self.assertEqual(entry["oauth"], {"clientId":"demo", "callbackPort":8123})
             configure_clients(home, "", "undo")
             self.assertEqual([path.read_text() for path in files], original)
+
+    def test_undo_keeps_other_changes(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            claude, npm = home / ".claude.json", home / ".npmrc"
+            settings = home / ".claude/settings.json"
+            npm.write_text("color=true")
+            npm.chmod(0o640)
+            def setup(mode, address="https://skills.example.org"):
+                return configure_clients(home, address, mode, "example/market")
+            setup("apply")
+            self.assertEqual(npm.stat().st_mode & 0o777, 0o640)
+            # Claude Code saves its own state, and npm gains an unrelated line.
+            data = json.loads(claude.read_text())
+            data["projects"] = {"demo": {}}
+            data["mcpServers"]["other"] = {"type": "http"}
+            claude.write_text(json.dumps(data))
+            npm.write_text(npm.read_text() + "audit=false\n")
+            result = setup("undo")
+            self.assertEqual((len(result["restored"]), result["left"]), (3, []))
+            self.assertEqual(json.loads(claude.read_text()),
+                             {"mcpServers": {"other": {"type": "http"}}, "projects": {"demo": {}}})
+            self.assertEqual(npm.read_text(), "color=true\naudit=false\n")
+            self.assertEqual(npm.stat().st_mode & 0o777, 0o640)
+            self.assertFalse(settings.exists())
+
+    def test_undo_reports_an_edited_entry(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            claude, npm = home / ".claude.json", home / ".npmrc"
+            def setup(mode):
+                return configure_clients(home, "https://skills.example.org", mode)
+            setup("apply")
+            data = json.loads(claude.read_text())
+            data["mcpServers"]["skill-share"]["url"] = "https://mine.example.org/mcp"
+            claude.write_text(json.dumps(data))
+            run = command(home, "https://skills.example.org", "configure", "--undo")
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertEqual(json.loads(run.stdout)["left"], [str(claude)])
+            self.assertEqual(json.loads(claude.read_text()), data)
+            self.assertFalse(npm.exists())
+            with self.assertRaises(ValueError):
+                setup("apply")
+            del data["mcpServers"]["skill-share"]
+            claude.write_text(json.dumps(data))
+            self.assertEqual(setup("undo")["left"], [])
+            with self.assertRaises(ValueError):
+                setup("undo")
+
+    def test_apply_for_a_new_origin(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            claude, npm = home / ".claude.json", home / ".npmrc"
+            npm.write_text("color=true\n")
+            configure_clients(home, "https://old.example.org", "apply")
+            data = json.loads(claude.read_text())
+            data["projects"] = {}
+            claude.write_text(json.dumps(data))
+            configure_clients(home, "https://new.example.org", "apply")
+            self.assertEqual(json.loads(claude.read_text())["mcpServers"]["skill-share"]["url"],
+                             "https://new.example.org/mcp")
+            self.assertNotIn("old.example.org", npm.read_text())
+            self.assertIn("//new.example.org/api/registry/", npm.read_text())
+            self.assertEqual(configure_clients(home, "", "undo")["left"], [])
+            self.assertEqual(json.loads(claude.read_text()), {"projects": {}})
+            self.assertEqual(npm.read_text(), "color=true\n")
+
+    def test_earlier_journal_format(self):
+        from skill_share import configure_clients
+        for mode in ("undo", "apply"):
+            with tempfile.TemporaryDirectory() as work:
+                home = Path(work)
+                claude, npm = home / ".claude.json", home / ".npmrc"
+                applied_by_040(home)
+                data = json.loads(claude.read_text())
+                data["projects"] = {}
+                claude.write_text(json.dumps(data))
+                if mode == "apply":
+                    configure_clients(home, "https://new.example.org", "apply")
+                    self.assertEqual(json.loads(claude.read_text())["mcpServers"]["skill-share"]["url"],
+                                     "https://new.example.org/mcp")
+                self.assertEqual(configure_clients(home, "", "undo")["left"], [])
+                self.assertEqual(json.loads(claude.read_text()), {"theme": "dark", "projects": {}})
+                self.assertEqual(npm.read_text(), "color=true\n")
 
     def test_loopback_ignores_proxy(self):
         with tempfile.TemporaryDirectory() as work:
