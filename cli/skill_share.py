@@ -306,7 +306,8 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
     home = Path(home)
     root = home / ".skill-share"
     journal = root / "clients-backup.json"
-    paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json"]
+    # Index 1 is where 0.4.0 wrote npm lines. It is only cleaned up now.
+    paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json", root / "npmrc"]
 
     def read(path):
         if path.parent.is_symlink() or path.is_symlink():
@@ -369,12 +370,22 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
     npm = base + "/api/registry/"
     snippet = npm_lines(npm)
     records = {record[0]: record for record in json.loads(existing or "[]")}
-    edits = []
-    for i, path in enumerate(paths if marketplace else paths[:2]):
+    edits, left = [], []
+    if 1 in records:
+        try:
+            before = read(paths[1])
+            after = revert(records[1], before)
+            if after != before:
+                edits.append((1, before, after))
+        except (OSError, ValueError):
+            left.append(str(paths[1]))
+    moved = 1 in records and not left
+    for i in (0, 3, 2) if marketplace else (0, 3):
+        path = paths[i]
         before = read(path)
         record = records.get(i)
         written = written_values(record, before) if record else []
-        if i == 1:
+        if i == 3:
             text = before or ""
             if snippet in text:
                 continue
@@ -409,14 +420,19 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
         # List the old value too, in case setup stops before this file is written.
         records[i] = [i, original, expected, [v for v in written if v != value] + [value]]
         edits.append((i, before, after))
-    if mode == "apply" and edits:
+    if mode == "apply" and (edits or moved):
         write(journal, json.dumps(list(records.values())))
         for i, old, new in edits:
             if read(paths[i]) != old:
                 raise ValueError("Client settings changed during setup")
             write(paths[i], new)
-    return {"mode": mode, "origin": base, "marketplace": marketplace,
-            "changes": [str(paths[i]) for i, _, _ in edits]}
+        if moved:
+            # Forget the old location only after its lines are gone.
+            del records[1]
+            write(journal, json.dumps(list(records.values())))
+    result = {"mode": mode, "origin": base, "marketplace": marketplace,
+              "changes": [str(paths[i]) for i, _, _ in edits]}
+    return dict(result, left=left) if left else result
 
 
 def run(args):
@@ -502,7 +518,7 @@ def main():
         result = run(args)
         print(json.dumps(result, indent=2))
         if ((args.command == "sync" and not all(item.get("ok", True) for item in result))
-                or (args.command == "configure" and result.get("left"))):
+                or (args.command == "configure" and args.undo and result["left"])):
             return 1
     except ERRORS as error:
         result = {"ok": False, "error": str(error)}

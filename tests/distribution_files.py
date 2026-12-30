@@ -182,7 +182,8 @@ class Distribution(unittest.TestCase):
             (home / ".claude").mkdir()
             config = home / ".claude/settings.json"
             config.write_text('{"theme":"dark"}')
-            npm = home / ".npmrc"
+            npm = home / ".skill-share/npmrc"
+            npm.parent.mkdir(mode=0o700)
             npm.write_text("color=true\n")
             def setup(mode):
                 return cli.configure_clients(home, "https://skills.example.org", mode, "example/market")
@@ -213,7 +214,8 @@ class Distribution(unittest.TestCase):
         from skill_share import configure_clients
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
-            files = [home / ".claude.json", home / ".npmrc"]
+            files = [home / ".claude.json", home / ".skill-share/npmrc"]
+            files[1].parent.mkdir(mode=0o700)
             original = ['{"value":"' + 'x'*600000 + '"}', '#' + 'x'*600000]
             for path, data in zip(files, original):
                 path.write_text(data)
@@ -230,8 +232,9 @@ class Distribution(unittest.TestCase):
         from skill_share import configure_clients
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
-            claude, npm = home / ".claude.json", home / ".npmrc"
+            claude, npm = home / ".claude.json", home / ".skill-share/npmrc"
             settings = home / ".claude/settings.json"
+            npm.parent.mkdir(mode=0o700)
             npm.write_text("color=true")
             npm.chmod(0o640)
             def setup(mode, address="https://skills.example.org"):
@@ -256,7 +259,7 @@ class Distribution(unittest.TestCase):
         from skill_share import configure_clients
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
-            claude, npm = home / ".claude.json", home / ".npmrc"
+            claude, npm = home / ".claude.json", home / ".skill-share/npmrc"
             def setup(mode):
                 return configure_clients(home, "https://skills.example.org", mode)
             setup("apply")
@@ -280,7 +283,8 @@ class Distribution(unittest.TestCase):
         from skill_share import configure_clients
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
-            claude, npm = home / ".claude.json", home / ".npmrc"
+            claude, npm = home / ".claude.json", home / ".skill-share/npmrc"
+            npm.parent.mkdir(mode=0o700)
             npm.write_text("color=true\n")
             configure_clients(home, "https://old.example.org", "apply")
             data = json.loads(claude.read_text())
@@ -312,6 +316,52 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(configure_clients(home, "", "undo")["left"], [])
                 self.assertEqual(json.loads(claude.read_text()), {"theme": "dark", "projects": {}})
                 self.assertEqual(npm.read_text(), "color=true\n")
+                self.assertFalse((home / ".skill-share/npmrc").exists())
+
+    def test_npm_lines_stay_out_of_the_user_npmrc(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            configure_clients(home, "https://skills.example.org", "apply")
+            self.assertFalse((home / ".npmrc").exists())
+            private = home / ".skill-share/npmrc"
+            self.assertIn("SKILL_SHARE_NPM_TOKEN", private.read_text())
+            self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+
+    def test_apply_moves_earlier_npm_lines(self):
+        from skill_share import configure_clients
+        address = "https://old.example.org"
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            npm, private = home / ".npmrc", home / ".skill-share/npmrc"
+            applied_by_040(home)
+            expected = [str(npm), str(private)]
+            self.assertEqual(configure_clients(home, address, "preview")["changes"], expected)
+            self.assertIn("SKILL_SHARE_NPM_TOKEN", npm.read_text())
+            self.assertEqual(configure_clients(home, address, "apply")["changes"], expected)
+            self.assertEqual(npm.read_text(), "color=true\n")
+            self.assertIn(address, private.read_text())
+            # Lines the user adds back afterwards are theirs.
+            npm.write_text(private.read_text())
+            self.assertEqual(configure_clients(home, address, "apply")["changes"], [])
+            self.assertEqual(configure_clients(home, "", "undo")["left"], [])
+            self.assertIn(address, npm.read_text())
+            self.assertFalse(private.exists())
+
+    def test_apply_reports_edited_earlier_npm_lines(self):
+        from skill_share import configure_clients
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            npm = home / ".npmrc"
+            applied_by_040(home)
+            edited = npm.read_text().replace("${SKILL_SHARE_NPM_TOKEN}", "mine")
+            npm.write_text(edited)
+            run = command(home, "https://old.example.org", "--origin", "https://old.example.org",
+                          "configure", "--apply")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(run.stdout)["left"], [str(npm)])
+            self.assertEqual(npm.read_text(), edited)
+            self.assertEqual(configure_clients(home, "", "undo")["left"], [str(npm)])
 
     def test_loopback_ignores_proxy(self):
         with tempfile.TemporaryDirectory() as work:

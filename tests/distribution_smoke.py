@@ -342,7 +342,9 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
 
     npmrc.unlink()
     cli("configure", "--apply")
-    subprocess.run(["npm", "pack", "@skill-share/summary@latest", "--ignore-scripts",
+    assert not npmrc.exists()
+    private = home / ".skill-share/npmrc"
+    subprocess.run(["npm", "pack", "@skill-share/summary@latest", "--userconfig", str(private), "--ignore-scripts",
                     "--no-update-notifier", "--fetch-retries=0", "--cache", str(home / "scoped-cache")],
                    cwd=home, env={"PATH": os.environ["PATH"], "HOME": str(home),
                                   "SKILL_SHARE_NPM_TOKEN": bearer, "npm_config_registry":"http://127.0.0.1:1/"},
@@ -350,7 +352,7 @@ for invalid in ("https://u:p@example.org", "http://example.org", "https://exampl
     with tarfile.open(home / "skill-share-summary-1.0.1.tgz") as archive:
         assert json.load(archive.extractfile("package/package.json"))["name"] == "@skill-share/summary"
     cli("configure", "--undo")
-    assert not npmrc.exists()
+    assert not private.exists()
 
     def rpc(method, params=None, token=mcp):
         result = call("/mcp", token, dict(jsonrpc="2.0", method=method, id=1, params=params or {}))
