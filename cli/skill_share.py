@@ -1,6 +1,7 @@
 """A standard-library client for a single Skill-Share deployment."""
 import argparse
 import hashlib
+from http.client import HTTPException
 from io import BytesIO
 import json
 import os
@@ -12,20 +13,23 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 import webbrowser
+import zlib
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 HOME = Path.home() / ".skill-share"
 CONFIG = HOME / "session.json"
 SKILLS = Path.home() / ".agents" / "skills"
 VERSION = "0.4.0"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+ERRORS = (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError,
+          HTTPException, EOFError, zlib.error)
 
 
 def origin(address):
     url = urlsplit(address)
-    if (url.scheme != "https" and not (url.scheme == "http" and url.hostname in
-                                       ("localhost", "127.0.0.1", "::1"))):
+    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in LOOPBACK):
         raise ValueError("Use HTTPS or loopback HTTP")
     if (not url.hostname or url.username is not None or url.path not in ("", "/")
             or url.query or url.fragment or re.search(r"[\\\s\x00-\x1f?#]", address) or url.port == 0):
@@ -42,7 +46,9 @@ class Client:
     def __init__(self, address, token=None):
         self.address = origin(address)
         self.token = token
-        self.http = build_opener(NoRedirect())
+        # A proxy cannot reach this machine's loopback and would see the bearer in clear text.
+        direct = [ProxyHandler({})] if urlsplit(self.address).hostname in LOOPBACK else []
+        self.http = build_opener(NoRedirect(), *direct)
 
     def request(self, path, method="GET", body=None, binary=False):
         headers = {"Content-Type": "application/json"}
@@ -159,10 +165,15 @@ def update(client, user, slug, action):
         raise ValueError("Refusing symlinked install root")
     target = SKILLS / slug
     receipt = HOME / (slug + ".receipt.json")
-    old = json.loads(receipt.read_text()) if receipt.exists() else {}
-    if old and (old["origin"], old["user"]) != (client.address, user):
-        raise ValueError("Installation belongs to another account or deployment")
     exists = target.exists() or target.is_symlink()
+    # A receipt without its directory protects nothing and is replaced or removed below.
+    old = json.loads(receipt.read_text()) if exists and receipt.exists() else {}
+    foreign = bool(old) and (old["origin"], old["user"]) != (client.address, user)
+    if foreign and (action != "uninstall" or not unchanged(target, old["files"])):
+        hint = (f"Run skill-share uninstall {slug} to remove the unmodified copy"
+                if unchanged(target, old["files"]) else "Move the directory elsewhere to keep your changes")
+        raise ValueError(f"{target} was installed by another account or deployment "
+                         f"(receipt {receipt}). {hint}, then retry")
     if exists and (not old or not unchanged(target, old["files"])):
         raise ValueError(f"Refusing to replace modified or unmanaged directory {target}")
 
@@ -177,7 +188,8 @@ def update(client, user, slug, action):
             unpack(stage, meta["files"], client.request(f"skills/{slug}/download", binary=True))
             if meta != client.request(path):
                 raise ValueError("Release changed during download")
-        if action != "sync":
+        # This account's subscriptions are not tied to another account's copy.
+        if action != "sync" and not foreign:
             client.request("installs/" + slug, "DELETE" if action == "uninstall" else "PUT")
         # Retain the original outside the temporary directory until the receipt commits.
         backup = None
@@ -206,19 +218,114 @@ def update(client, user, slug, action):
     return {"slug": slug, "action": action, "path": str(target)}
 
 
+def render(data):
+    return json.dumps(data, indent=2) + "\n"
+
+
+def npm_lines(registry):
+    return ("@skill-share:registry=" + registry + "\n" +
+            registry.split(":", 1)[1] + ":_authToken=${SKILL_SHARE_NPM_TOKEN}\n")
+
+
+def add_lines(text, lines):
+    return text + ("\n" if text and not text.endswith("\n") else "") + lines
+
+
+def drop_lines(text, lines):
+    """Remove lines we added. Return None unless every one is still there."""
+    rest = text.splitlines(keepends=True)
+    for line in lines.splitlines():
+        found = [i for i, value in enumerate(rest) if value.rstrip("\r\n") == line]
+        if not found:
+            return None
+        del rest[found[-1]]
+    return "".join(rest)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest() if text is not None else None
+
+
+# The settings key holding our entry in each journal index. Other indexes are npm files.
+JSON_KEYS = {0: "mcpServers", 2: "extraKnownMarketplaces"}
+
+
+def written_values(record, current):
+    """What setup wrote. Journals from 0.4.0 lack it, so prove it against their digest."""
+    if len(record) > 3:
+        return record[3]
+    index, before, after = record
+    if current is None:
+        return []
+    if index in JSON_KEYS:
+        data = json.loads(current)
+        mapping = data.get(JSON_KEYS[index]) if isinstance(data, dict) else None
+        if not isinstance(mapping, dict):
+            return []
+        entry = mapping.get("skill-share")
+        original = json.loads(before if before is not None else "{}")
+        original.setdefault(JSON_KEYS[index], {})["skill-share"] = entry
+        return [entry] if digest(render(original)) == after else []
+    prefix = "@skill-share:registry="
+    for line in current.splitlines():
+        if line.startswith(prefix):
+            lines = npm_lines(line[len(prefix):])
+            if digest(add_lines(before or "", lines)) == after:
+                return [lines]
+    return []
+
+
+def revert(record, current):
+    """Return one file without our change, keeping whatever else has changed since."""
+    index, before, after = record[:3]
+    if current == before or (after and digest(current) == after):
+        return before
+    if current is None:
+        return None
+    written = written_values(record, current)
+    if index in JSON_KEYS:
+        key = JSON_KEYS[index]
+        data = json.loads(current)
+        if not isinstance(data, dict) or not isinstance(data.get(key, {}), dict):
+            raise ValueError("Unexpected client settings")
+        if "skill-share" not in data.get(key, {}):
+            return current
+        if data[key]["skill-share"] not in written:
+            raise ValueError("The Skill-Share entry was changed")
+        del data[key]["skill-share"]
+        if not data[key] and key not in json.loads(before if before is not None else "{}"):
+            del data[key]
+        return None if before is None and not data else render(data)
+    removed = False
+    for lines in written:
+        rest = drop_lines(current, lines)
+        if rest is not None:
+            current, removed = rest, True
+    # Once our own lines are gone, any other use of the registry or the token is yours.
+    if not removed and re.search(r"(?m)^\s*@skill-share:registry\s*=|SKILL_SHARE_NPM_TOKEN", current):
+        raise ValueError("The Skill-Share npm lines were changed")
+    return None if before is None and not current else current
+
+
 def configure_clients(home, address, mode, marketplace=None, client_id=None, callback_port=None):
-    """Preview by default. Retain a private undo journal and refuse conflicting edits."""
+    """Preview by default. Retain a private undo journal and only touch entries we wrote."""
     home = Path(home)
     root = home / ".skill-share"
     journal = root / "clients-backup.json"
-    paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json"]
+    # Index 1 is where 0.4.0 wrote npm lines. It is only cleaned up now.
+    paths = [home / ".claude.json", home / ".npmrc", home / ".claude/settings.json", root / "npmrc"]
+
+    def size_limit(path):
+        # Claude Code keeps its own growing state in ~/.claude.json. The journal holds an
+        # escaped copy of each original file, so it needs several times that.
+        return 2**26 if path == journal else 2**24 if path == paths[0] else 2**20
 
     def read(path):
         if path.parent.is_symlink() or path.is_symlink():
             raise ValueError(f"Refusing linked configuration at {path}")
         if not path.exists():
             return None
-        if not path.is_file() or path.stat().st_size > (20 * 2**20 if path == journal else 2**20):
+        if not path.is_file() or path.stat().st_size > size_limit(path):
             raise ValueError(f"Unsupported configuration at {path}")
         return path.read_bytes().decode("utf-8")
 
@@ -230,6 +337,8 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
             tmp = Path(output.name)
             try:
+                if path.exists():
+                    os.fchmod(output.fileno(), path.stat().st_mode & 0o7777)
                 output.write(value.encode())
                 output.flush()
                 os.fsync(output.fileno())
@@ -237,29 +346,29 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
             finally:
                 tmp.unlink(missing_ok=True)
 
-    def digest(text):
-        return hashlib.sha256(text.encode()).hexdigest() if text is not None else None
-
     if root.is_symlink() or (root.exists() and root.stat().st_mode & 0o077):
         raise ValueError("Use a private Skill-Share configuration directory")
     existing = read(journal)
     if mode == "undo":
         if not existing:
             raise ValueError("No client changes to undo")
-        saved = json.loads(existing)
-        edits = []
-        for index, before, after_hash in saved:
-            path = paths[index]
-            current = read(path)
-            if current == before:
-                continue
-            if digest(current) != after_hash:
-                raise ValueError(f"Client settings changed since setup at {path}")
-            edits.append((path, before))
-        for path, before in edits:
-            write(path, before)
-        journal.unlink()
-        return {"restored": [str(p) for p, _ in edits]}
+        restored, left, kept = [], [], []
+        for record in json.loads(existing):
+            path = paths[record[0]]
+            try:
+                current = read(path)
+                after = revert(record, current)
+                if after != current:
+                    write(path, after)
+                    restored.append(str(path))
+            except (OSError, ValueError) as error:
+                left.append({"path": str(path), "reason": str(error)})
+                kept.append(record)
+        if kept:
+            write(journal, json.dumps(kept))
+        else:
+            journal.unlink()
+        return {"restored": restored, "left": left}
 
     base = origin(address)
     if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+", base):
@@ -270,46 +379,71 @@ def configure_clients(home, address, mode, marketplace=None, client_id=None, cal
         if not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", client_id or "") or not 1 <= (callback_port or 0) <= 65535:
             raise ValueError("Provide both a valid OAuth client ID and callback port")
     npm = base + "/api/registry/"
-    snippet = ("@skill-share:registry=" + npm + "\n" +
-               npm.split(":", 1)[1] + ":_authToken=${SKILL_SHARE_NPM_TOKEN}\n")
-    edits = []
-    for i, path in enumerate(paths if marketplace else paths[:2]):
+    snippet = npm_lines(npm)
+    records = {record[0]: record for record in json.loads(existing or "[]")}
+    edits, left = [], []
+    if 1 in records:
+        try:
+            before = read(paths[1])
+            after = revert(records[1], before)
+            if after != before:
+                edits.append((1, before, after))
+        except (OSError, ValueError) as error:
+            left.append({"path": str(paths[1]), "reason": str(error)})
+    moved = 1 in records and not left
+    for i in (0, 3, 2) if marketplace else (0, 3):
+        path = paths[i]
         before = read(path)
-        if i == 1:
+        record = records.get(i)
+        written = written_values(record, before) if record else []
+        if i == 3:
             text = before or ""
             if snippet in text:
                 continue
+            for lines in written:
+                rest = drop_lines(text, lines)
+                text = text if rest is None else rest
             if re.search(r"(?m)^\s*@skill-share:registry\s*=", text) or npm.split(":", 1)[1] + ":" in text:
                 raise ValueError("Existing Skill-Share npm configuration differs")
-            after = text + ("\n" if text and not text.endswith("\n") else "") + snippet
+            value, after = snippet, add_lines(text, snippet)
         else:
-            key = "mcpServers" if i == 0 else "extraKnownMarketplaces"
-            entry = ({"type": "http", "url": base + "/mcp"} if i == 0 else
+            key = JSON_KEYS[i]
+            value = ({"type": "http", "url": base + "/mcp"} if i == 0 else
                      {"source": {"source": "github", "repo": marketplace}})
             if i == 0 and client_id:
-                entry["oauth"] = {"clientId": client_id, "callbackPort": callback_port}
+                value["oauth"] = {"clientId": client_id, "callbackPort": callback_port}
             data = json.loads(before if before is not None else "{}")
             if not isinstance(data, dict) or not isinstance(data.setdefault(key, {}), dict):
                 raise ValueError(f"Unexpected client settings at {path}")
-            if data[key].get("skill-share") == entry:
+            if data[key].get("skill-share") == value:
                 continue
-            if "skill-share" in data[key]:
+            if "skill-share" in data[key] and data[key]["skill-share"] not in written:
                 raise ValueError(f"Existing Skill-Share entry differs at {path}")
-            data[key]["skill-share"] = entry
-            after = json.dumps(data, indent=2) + "\n"
-        if len(after.encode()) > 2**20:
+            data[key]["skill-share"] = value
+            after = render(data)
+        if len(after.encode()) > size_limit(path):
             raise ValueError(f"Updated configuration too large at {path}")
+        original, expected = before, digest(after)
+        if record and before != record[1]:
+            # Keep the first backup. Restore it verbatim only if nothing else changed since.
+            original = record[1]
+            expected = expected if digest(before) == record[2] else None
+        # List the old value too, in case setup stops before this file is written.
+        records[i] = [i, original, expected, [v for v in written if v != value] + [value]]
         edits.append((i, before, after))
-    if mode == "apply" and edits:
-        if existing is not None:
-            raise ValueError("Undo the previous client setup before applying different changes")
-        write(journal, json.dumps([(i, old, digest(new)) for i, old, new in edits]))
+    if mode == "apply" and (edits or moved):
+        write(journal, json.dumps(list(records.values())))
         for i, old, new in edits:
             if read(paths[i]) != old:
                 raise ValueError("Client settings changed during setup")
             write(paths[i], new)
-    return {"mode": mode, "origin": base, "marketplace": marketplace,
-            "changes": [str(paths[i]) for i, _, _ in edits]}
+        if moved:
+            # Forget the old location only after its lines are gone.
+            del records[1]
+            write(journal, json.dumps(list(records.values())))
+    result = {"mode": mode, "origin": base, "marketplace": marketplace,
+              "changes": [str(paths[i]) for i, _, _ in edits]}
+    return dict(result, left=left) if left else result
 
 
 def run(args):
@@ -356,8 +490,13 @@ def run(args):
         return [{k: s[k] for k in ("slug", "name", "description")} for s in client.request("registry")
                 if any(term in s[k].casefold() for k in ("slug", "name", "description"))]
     if command == "sync":
-        return [update(client, session["user"], skill["slug"], command)
-                for skill in client.request("installs")]
+        results = []
+        for skill in client.request("installs"):
+            try:
+                results.append(update(client, session["user"], skill["slug"], command))
+            except ERRORS as error:
+                results.append({"slug": skill["slug"], "action": command, "ok": False, "error": str(error)})
+        return results
     if command in ("install", "uninstall"):
         return update(client, session["user"], args.slug, command)
     skill = client.request("skills/" + slug_name(args.slug))
@@ -387,8 +526,12 @@ def main():
         commands.add_parser(name).add_argument("slug")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args), indent=2))
-    except (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError) as error:
+        result = run(args)
+        print(json.dumps(result, indent=2))
+        if ((args.command == "sync" and not all(item.get("ok", True) for item in result))
+                or (args.command == "configure" and args.undo and result["left"])):
+            return 1
+    except ERRORS as error:
         result = {"ok": False, "error": str(error)}
         print(json.dumps(result), file=sys.stdout if getattr(args, "json", False) else sys.stderr)
         return 1

@@ -2,7 +2,7 @@
 
 To install from source, replace `skill-share-client` with `./cli` in the pip command below. Use a fresh environment when switching from the original GitHub wheel because both distributions provide the same module and command.
 
-Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP.
+Install the Python 3.10+ command in a virtual environment on macOS or Linux. It has no runtime dependencies. Use the origin of the deployment you trust. Only loopback addresses may use HTTP. The CLI connects to them directly and ignores proxy settings. Other origins use the standard proxy environment variables.
 
 ```sh
 python3 -m venv .venv
@@ -31,7 +31,9 @@ Commands print JSON except version, help and the login prompt. Doctor checks the
 
 Install subscribes your account and places the release under `~/.agents/skills/<slug>/`. Review content before letting an agent use it. Extraction uses a private staging directory, validates the entry set and SHA-256 digests against the deployment manifest and checks the manifest again before committing. Limits are 64 files, 256 KiB per file, 1 MiB total uncompressed and 2 MiB downloaded. The deployment is the trust anchor. It supplies both metadata and bytes.
 
-Each receipt under `~/.skill-share/` records the origin, account and last installed hashes. Sync downloads all visible subscriptions, including those added via the portal or MCP. Sync stops on the first error. A modified or unmanaged directory, extra file, link or mismatched account blocks replacement and removal. Move your work to a separate directory before retrying. Avoid concurrent edits and CLI runs. A local I/O failure after a server update can leave the subscription changed. Retry the operation once the issue is resolved. Inspect any interrupted backup in `~/.agents/.skill-share-backup-*/` before removing it. The CLI rejects Windows device names and symlinked install roots.
+Each receipt under `~/.skill-share/` records the origin, account and last installed hashes. Sync downloads all visible subscriptions, including those added via the portal or MCP. Sync continues past a skill that fails, reports it with `"ok": false` and an `error`, and exits with a nonzero status. A modified or unmanaged directory, extra file or link blocks replacement and removal. Move your work to a separate directory before retrying. Avoid concurrent edits and CLI runs. A local I/O failure after a server update can leave the subscription changed. Retry the operation once the issue is resolved. Inspect any interrupted backup in `~/.agents/.skill-share-backup-*/` before removing it. The CLI rejects Windows device names and symlinked install roots.
+
+A copy installed by another account or deployment, for example after the server moves to a new address, blocks `install` and `sync`. Run `skill-share uninstall <slug>` to remove an unchanged copy, then install it again. This removes only the local files and receipt and leaves server subscriptions as they are. A receipt whose skill directory no longer exists is ignored.
 
 Sync never prunes files after lost access or a remote unsubscribe. Run `skill-share uninstall <slug>` to remove a managed copy and unsubscribe. The portal and MCP only update server state.
 
@@ -108,9 +110,11 @@ skill-share --origin https://skills.example.org configure --client-id desktop --
 skill-share configure --undo
 ```
 
-Omit the marketplace argument unless you have a trusted GitHub repository containing a Claude Code plugin marketplace. Preview lists the files that would change. Apply adds the HTTP MCP server to ~/.claude.json, optionally registers the marketplace in ~/.claude/settings.json, and scopes npm requests for @skill-share packages to the deployment in ~/.npmrc. The default npm registry stays unchanged. Configure [MCP OAuth](oauth.md) for the client first. For npm, supply a valid CLI bearer through the SKILL_SHARE_NPM_TOKEN environment variable using a secret manager. No token is embedded in the configuration. Run `npm pack @skill-share/meeting-summary@latest --ignore-scripts` to download an accessible release.
+Omit the marketplace argument unless you have a trusted GitHub repository containing a Claude Code plugin marketplace. Preview lists the files that would change. Apply adds the HTTP MCP server to ~/.claude.json, optionally registers the marketplace in ~/.claude/settings.json, and scopes npm requests for @skill-share packages to the deployment in ~/.skill-share/npmrc. Your ~/.npmrc is not written, so other projects and package managers are unaffected. Configure [MCP OAuth](oauth.md) for the client first. For npm, supply a valid CLI bearer through the SKILL_SHARE_NPM_TOKEN environment variable using a secret manager. No token is embedded in the configuration. Run `npm --userconfig ~/.skill-share/npmrc pack @skill-share/meeting-summary@latest --ignore-scripts` to download an accessible release. `--userconfig` replaces your own npmrc for that command, so registries, proxies and tokens configured there do not apply to it.
 
-Undo requires unchanged managed files. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets. Resolve conflicts manually before retrying.
+Release 0.4.0 added its npm lines to ~/.npmrc, where Yarn 1 fails in any project while SKILL_SHARE_NPM_TOKEN is unset. Run apply or undo again to remove them. If you changed those lines, the command leaves them and lists the file under `left` with the reason. An apply that stops on an edited Skill-Share entry changes nothing. Run undo in that case. It removes the unchanged 0.4.0 lines from ~/.npmrc even though it leaves the edited entry.
+
+Undo works file by file and removes only what apply wrote, so settings that Claude Code or you saved since then stay. A file whose Skill-Share entry or npm lines were changed is left as it is, listed under `left` with its `path` and a `reason`, and the command exits with a nonzero status. Restore or remove the entry yourself, then run undo again. Run apply with a new origin to replace the entries an earlier apply wrote. Apply and undo handle a ~/.claude.json of up to 16 MiB and other client files of up to 1 MiB. Protect the private ~/.skill-share/clients-backup.json journal because it may contain unrelated client secrets.
 
 For [Claude Code OAuth](https://code.claude.com/docs/en/mcp), match both options to the [registered client](oauth.md). The example uses the exact callback `http://localhost:8123/callback`. Omit both options if OAuth is disabled.
 
