@@ -399,6 +399,8 @@ async def playground(body: Prompt, user=Depends(identity.current_user)):
         raise HTTPException(503, "Ask an administrator to configure the LLM gateway")
     try:
         return {"output": await checks.generate(body.instruction, body.input)}
+    except gateway.AnswerTooLong as exc:
+        raise HTTPException(502, str(exc)) from None
     except Exception:
         raise HTTPException(503, "Model unavailable") from None
 

@@ -1,6 +1,6 @@
 # Deploy with external PostgreSQL
 
-Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`, or use the [HTTPS overlay](#serve-https-with-nginx). Stop API writers during upgrades. Compose runs a one-shot migration before starting the API. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
+Use [compose.yaml](compose.yaml) as a standalone stack on a trusted Docker host. Only the web service publishes a port, on loopback. Terminate TLS at a reverse proxy on the host and forward the whole origin to `127.0.0.1:3000`, or use the [HTTPS overlay](#serve-https-with-nginx). Give your own proxy a longer read timeout for [model requests](../docs/local-model.md#request-limits). Stop API writers during upgrades. Compose runs a one-shot migration before starting the API. Give the scanner only its internal network. Protect Docker access because operators can inspect container environment variables.
 
 ## Provision PostgreSQL
 

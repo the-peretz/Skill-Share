@@ -6,6 +6,15 @@ add_header Referrer-Policy no-referrer always;
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
 
+# Model drafting and review can take up to four minutes.
+location ~ ^/(api/assist|api/authoring|mcp)$ {
+    set $api http://api:8000;
+    proxy_pass $api$request_uri;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_buffering off;
+    proxy_read_timeout 270s;
+}
 location ~ ^/(api|health|mcp|scim|\.well-known)(/|$) {
     set $api http://api:8000;
     proxy_pass $api$request_uri;

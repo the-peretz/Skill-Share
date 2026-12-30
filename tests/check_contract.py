@@ -59,3 +59,76 @@ async def changed_gateway():
 
 
 asyncio.run(changed_gateway())
+
+import json
+import httpx
+
+
+async def completion(replies, connection, **options):
+    """Run one completion against canned provider replies and report what was sent."""
+    sent, resolved, waits = [], [], []
+    client, destination = httpx.AsyncClient, gateway.destination
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        waits.append(request.extensions["timeout"]["read"])
+        status, body = replies.pop(0)
+        return httpx.Response(status, stream=httpx.ByteStream(json.dumps(body).encode()))
+
+    async def resolve(value):
+        resolved.append(value)
+        return await destination(value)
+
+    with patch.object(gateway, "managed", True), patch.object(gateway, "destination", resolve), \
+            patch.object(gateway.httpx, "AsyncClient",
+                         lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs)):
+        try:
+            result = await gateway.complete(connection, "System", "User", **options)
+        except ValueError as error:
+            result = error
+    assert len(resolved) == len(sent)
+    return result, sent, waits
+
+
+def answer(content="OK", finish="stop", **usage):
+    body = {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": finish}]}
+    return 200, dict(body, usage=usage) if usage else body
+
+
+async def limits_and_parameters():
+    old = gateway.Connection("http://model.invalid/v1", "older", "")
+    result, sent, waits = await completion([answer()], old)
+    assert result == "OK" and sent[0]["max_tokens"] == 512 and sent[0]["temperature"] == 0
+    result, sent, long_waits = await completion([answer("a" * 200000)], old, limit=8000)
+    assert result == "a" * 200000 and sent[0]["max_tokens"] == 8000
+    assert waits[0] < 30 < long_waits[0] < 270
+    assert isinstance((await completion([answer("a" * 200000)], old))[0], ValueError)
+    for content in ("partial provider text", "", None):
+        result = (await completion([answer(content, "length")], old))[0]
+        assert isinstance(result, gateway.AnswerTooLong)
+        assert str(result) == "The answer was longer than the limit"
+
+    new = gateway.Connection("http://model.invalid/v1", "newer", "")
+    refusal = 400, {"error": {"message": "private provider text"}}
+    # A failed retry is not remembered, and there is only one.
+    result, sent, _ = await completion([refusal, refusal], new)
+    assert isinstance(result, ValueError) and "private" not in str(result) and len(sent) == 2
+    result, sent, _ = await completion([refusal, answer()], new)
+    assert result == "OK" and sent[0]["max_tokens"] == 512
+    assert sent[1]["max_completion_tokens"] == 4608
+    assert not {"max_tokens", "temperature"} & set(sent[1])
+    result, sent, _ = await completion([answer()], new, limit=8000)
+    assert result == "OK" and len(sent) == 1 and sent[0]["max_completion_tokens"] == 12096
+    # The headroom is for hidden reasoning, not for a longer visible answer.
+    for total, outcome in ((812, str), (813, gateway.AnswerTooLong)):
+        reply = answer(completion_tokens=total, completion_tokens_details={"reasoning_tokens": 300})
+        assert isinstance((await completion([reply], new))[0], outcome)
+    # A connection that changes back is detected and remembered again.
+    result, sent, _ = await completion([refusal, answer()], new)
+    assert result == "OK" and sent[1]["max_tokens"] == 512
+    for status in (401, 429, 500):
+        result, sent, _ = await completion([(status, {})], old)
+        assert isinstance(result, ValueError) and len(sent) == 1
+
+
+asyncio.run(limits_and_parameters())

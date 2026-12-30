@@ -51,7 +51,8 @@ Evaluation sends the full SKILL.md as a system message and one case input
 per chat completion. Playground sends the instruction and input. Consider
 provider data retention and costs before enabling either. The server sends
 no supporting files or expected answers separately. It requests temperature
-zero and up to 512 tokens. Every case needs a nonempty, completed answer
+zero and up to 512 tokens within 30 seconds. See [request limits](local-model.md#request-limits)
+for models that refuse those settings. Every case needs a nonempty, completed answer
 containing every expected substring, with case preserved. The version's
 `case_results` array records a boolean for each completed case in input
 order. Interrupted attempts may report fewer results. Model replies are

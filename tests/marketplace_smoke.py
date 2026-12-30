@@ -199,6 +199,15 @@ def exercise():
     assert call("gateway", admin) == saved
     assert call("playground", owner, prompt)["output"] == "Mira — Thursday"
     assert call("assist", owner, dict(action="review", text="hello"))["output"] == "Unassigned"
+    for action in ("generate", "review"):
+        assert len(call("assist", owner, dict(action=action, text="long answer"))["output"]) == 3600
+    supporting = dict(action="resource", files={"SKILL.md": "long answer"},
+                      item=dict(path="refs/long.txt", purpose="Show a long example"))
+    assert len(call("authoring", owner, supporting)["content"]) == 3600
+    cut = {"detail": "The answer was longer than the limit"}
+    assert call("playground", owner, dict(prompt, input="long answer"), 502) == cut
+    assert call("assist", owner, dict(action="generate", text="endless answer"), 502) == cut
+    assert call("gateway/test", admin, dict(base_url=base, model="strict", key_action="remove")) == {"ok": True}
     assert compose("exec", "-T", "api", "stat", "-c", "%a", "/gateway/master.key") == "600"
     assert sql("SELECT gateway_ciphertext IS NOT NULL AND position('fixture-keyed'::bytea "
                "in gateway_ciphertext) = 0 FROM installation") == "t"
