@@ -50,6 +50,8 @@ SECRET_VALUE = "|".join((
     # Literals that are only wrapped or converted.
     r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode|Buffer\.from)\(\s*b?""" + LITERAL,
     r"""[\w.]+\(\s*(?:b["']""" + SECRET + r"""|["']""" + SECRET + r"""["']\.encode\()""",
+    # A default following a subscripted type annotation.
+    r"[A-Za-z_][\w.]*\[[^=\n]{0,80}\](?:\s*\|\s*None)?\s*=\s*(?:Field\(\s*(?:default\s*=\s*)?)?" + LITERAL,
     # Either side of a conditional expression.
     LONG + r"""[^\n;]{0,160}?(?:\belse\b|\s\?(?![.?])|\s:)\s*""" + LITERAL,
     r"[A-Za-z_][\w.]*(?:" + GROUP + r"[\w.]{0,80}){1,4}" + FALLBACK,
