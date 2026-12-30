@@ -55,6 +55,18 @@ test("leaves ordinary text, emoji and joining scripts alone", () => {
     assert.deepEqual(marked(text), []);
 });
 
+test("accepts one variation selector after a Mongolian letter", () => {
+  for (const selector of ["\u180B", "\u180C", "\u180D", "\u180F"]) {
+    for (const letter of ["\u1820", "\u18AA"])
+      assert.deepEqual(marked(letter + selector + " text"), []);
+    for (const before of ["", "a", "\u181F", "\u18AB", "\u1820 "])
+      assert.equal(marked(before + selector).length, 1);
+    assert.equal(marked("\u1820" + selector + selector).length, 2);
+  }
+  assert.equal(marked("\u1820\u180B\u180C").length, 2);
+  assert.deepEqual(marked("\u1820\u180E"), ["U+180E"]);
+});
+
 test("summarizes how many and which characters are hidden", () => {
   assert.deepEqual(hiddenSummary("a\u200B\u200B\u{E0041}"), {
     count: 3,

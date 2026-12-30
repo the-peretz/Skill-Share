@@ -17,10 +17,12 @@ MAX_FILES = 64
 # variation selectors stay allowed where ordinary emoji and several scripts need them.
 # portal/src/hidden.ts marks at least everything listed here.
 NON_PRINTING = (
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e"
     r"\u2060-\u206f\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
     r"|[\u200c\u200d]{2}|[\ufe00-\ufe0f]{2}|[\u200c\u200d\ufe00-\ufe0f]{3}"
     r"|[\u00ad\u034f\u115f\u1160\u3164\uffa0]{2}"
+    # A Mongolian letter may take one variation selector.
+    r"|[\u180b-\u180d\u180f]{2}|(?<![\u1820-\u18aa])[\u180b-\u180d\u180f]"
     r"|(?<=[A-Za-z])[\ufe00-\ufe0f]"  # No ASCII letter has a variant form.
     r"|(?<=[\s\S])\ufeff"  # A byte order mark may only start a file.
 )
@@ -30,12 +32,16 @@ TAG_FLAGS = re.compile(
     "|\U000e0077\U000e006c\U000e0073)\U000e007f")
 SECRET_KEY = r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*"""
 SECRET = r"[\w./+=-]{8,}"
-LITERAL = r"""["'`]""" + SECRET
+LITERAL = r"""[bfru]{0,2}["'`]""" + SECRET
 # An unquoted value that is long enough to be a secret in itself.
 LONG = r"(?=[\w./+=-]{8})[A-Za-z_]"
 GROUP = r"(?:\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\])"
 ENV = r"(?:process|import\.meta)\.env\??\.[A-Za-z_]\w*"
-FALLBACK = r"\s*(?:or\b|\|\||\?\?)\s*" + LITERAL
+OR = r"\s*(?:or\b|\|\||\?\?)\s*"
+FALLBACK = OR + LITERAL
+# The start of a lookup that takes a default, up to where the default begins.
+DEFAULTED = (r"""(?:getenv|environ\.get|\.get|\.setdefault|\.pop)"""
+             r"""\(\s*["'][^"'\n]{0,200}["']\s*,\s*(?:(?:default|fallback)\s*=\s*)?""")
 # A call, an index or an environment variable reads a value from elsewhere,
 # unless a literal is supplied with it.
 SECRET_VALUE = "|".join((
@@ -44,17 +50,19 @@ SECRET_VALUE = "|".join((
     r"(?![A-Za-z_](?:[\w.]|\?\.)*[(\[])(?!" + ENV + r"(?![\w.+/=-]|\?\.))" + SECRET,
     # Text running on after the closing bracket means it was not a call or an index.
     LONG + r"(?:[\w.]|\?\.)*" + GROUP + r"(?=[\w@$%^*+~-]|![\w!@#])",
-    # Defaults handed to a lookup.
-    r"""(?:[\w.]|\(\)|\[["']\w{0,80}["']\])*(?:getenv|environ\.get|\.get|\.setdefault|\.pop)"""
-    r"""\(\s*["'][^"'\n]{0,200}["']\s*,\s*(?:(?:default|fallback)\s*=\s*)?""" + LITERAL,
+    # Defaults handed to a lookup, which may itself be the default of another.
+    r"""(?:[\w.]|\(\)|\[["']\w{0,80}["']\])*""" + DEFAULTED
+    + r"(?:[\w.]{0,80}" + DEFAULTED + r"){0,3}" + LITERAL,
     # Literals that are only wrapped or converted.
-    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode|Buffer\.from)\(\s*b?""" + LITERAL,
+    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode|Buffer\.from)\(\s*""" + LITERAL,
     r"""[\w.]+\(\s*(?:b["']""" + SECRET + r"""|["']""" + SECRET + r"""["']\.encode\()""",
     # A default following a subscripted type annotation.
     r"[A-Za-z_][\w.]*\[[^=\n]{0,80}\](?:\s*\|\s*None)?\s*=\s*(?:Field\(\s*(?:default\s*=\s*)?)?" + LITERAL,
-    # Either side of a conditional expression.
-    LONG + r"""[^\n;]{0,160}?(?:\belse\b|\s\?(?![.?])|\s:)\s*""" + LITERAL,
-    r"[A-Za-z_][\w.]*(?:" + GROUP + r"[\w.]{0,80}){1,4}" + FALLBACK,
+    # Either side of a conditional expression, or the end of a chain of fallbacks.
+    LONG + r"""[^\n;]{0,160}?(?:\belse\b|\bor\b|\|\||\?\?|\s\?(?![.?])|\s:)\s*""" + LITERAL,
+    # A fallback after lookups on short names.
+    r"[A-Za-z_][\w.]*(?:" + GROUP + r"[\w.]{0,80}){1,4}"
+    + r"(?:" + OR + r"[A-Za-z_][\w.]{0,80}(?:" + GROUP + r"[\w.]{0,80}){0,4}){0,3}" + FALLBACK,
     ENV + r"!?(?:\s*(?:\|\||\?\?)\s*" + ENV + r"!?){0,4}" + FALLBACK,
 ))
 # In "key: value" data a lone word in parentheses at the end of the line is part of the value.
@@ -62,12 +70,13 @@ SECRET_DATA = SECRET_KEY + r":\s*[A-Za-z_]\w{7,}\([A-Za-z][\w-]*\)[ \t]*(?![^\r\
 # Global objects through which the builtin eval and exec are reached.
 HOLDER = r"window|globalThis|global|self|builtins|__builtins__|top|parent|frames|defaultView|contentWindow"
 # Space and comments, which may separate an object from its method.
-GAP = r"\s*(?:(?:/\*(?:[^*]|\*(?!/)){0,200}\*/|//[^\n]{0,200}\n)\s*){0,8}"
+GAP = r"\s*(?:(?:/\*(?:[^*]|\*(?!/)){0,80}\*/|//[^\n]{0,80}\n)\s*){0,2}"
 RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     # A method named eval or exec is ordinary code, except on the objects that hold the builtin.
     "dynamic-code": (r"(?:(?<!\.)|(?<=\.\.))\b(?:eval|exec)\s*\("
-                     r"|(?:(?<![\w$])(?:" + HOLDER + r"|Kernel|binding)(?:\s*\[\s*\w{1,40}\s*\])?"
+                     r"|(?:(?<![\w$])(?:" + HOLDER + r"|opener|Kernel|binding|Process|syscall|unix)"
+                     r"""(?:\s*\[\s*["']?\w{1,40}["']?\s*\])?"""
                      r"(?:(?:\s+as\s+[\w$]{1,40})?\s*\))?"
                      r"""|["'`](?:""" + HOLDER + r"""|__builtin__)["'`]\s*[\])])"""
                      + GAP + r"[?!]?\." + GAP + r"(?:eval|exec)\s*\("),

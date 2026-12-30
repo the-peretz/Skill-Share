@@ -100,7 +100,8 @@ characters and the antivirus test string. Non-printing characters include ASCII
 and C1 controls, text direction marks, zero width characters, invisible
 Mongolian, Khmer, shorthand and musical controls, Unicode tag and supplementary
 variation selector characters, a byte order mark after the start of a file, a
-variation selector directly after an ASCII letter, and runs of joiners,
+variation selector directly after an ASCII letter, a Mongolian variation selector
+anywhere but directly after a Mongolian letter, and runs of joiners,
 variation selectors, soft hyphens or blank fillers. Single joiners, soft hyphens
 and variation selectors, as used in emoji and in scripts such as Persian and
 Devanagari, are otherwise accepted, as are the England, Scotland and Wales
@@ -118,7 +119,9 @@ literal passed to any other function may be missed.
 
 A method named `eval` or `exec` is generally not reported, so regular expression
 and model methods pass. It is reported on global objects such as `window`,
-`globalThis`, `self`, `parent` and `builtins`, and on `Kernel` and `binding`.
+`globalThis`, `self`, `parent` and `builtins`, and on `opener`, `Kernel`,
+`binding`, `Process`, `syscall` and `unix`. A call on one of these objects under
+another name, or through a script engine's own `eval` method, may be missed.
 Any `exec(` call is reported in a file that mentions `child_process`, `shelljs`
 or `getRuntime(`.
 Python files also undergo
