@@ -323,6 +323,12 @@ def exercise():
     assert call(slug + "/manifest", cli) == manifest
     assert sql("SELECT count(*) FROM skill_versions WHERE status='released'") == "2"
     assert any(event["action"] == "skill.release" for event in call("audit", admin))
+    # Releases, checks and retries appear when activity is filtered by skill.
+    for action, version, client in (("skill.release", "1.0.0", None), ("skill.check", "1.0.0", None),
+                                    ("skill.invalid_checks", "1.0.5", None), ("skill.retry", "1.0.61", "portal")):
+        events = call("access/activity?skill=summary&action=" + action, admin)["items"]
+        assert (version, client) in {(e["version"], e["client"]) for e in events}, (action, events)
+        assert all(e["skill"] == "summary" and e["version"] for e in events), (action, events)
     path = "/packages/" + bad_result.split("/")[-1]
     compose("exec", "-T", "api", "python", "-c", f"import os; os.chmod('{path}', 0o600); open('{path}', 'w').write('{{}}')")
     call(slug + "/download", reader, status=503)

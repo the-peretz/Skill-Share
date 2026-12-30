@@ -333,13 +333,13 @@ async def activate(conn, slug, vid):
             evaluation=CASE WHEN evaluated THEN 'passed' ELSE 'error' END,
             reason=CASE WHEN NOT scanned THEN 'Incomplete scan coverage'
                         WHEN NOT evaluated THEN 'Incomplete evaluation results' ELSE '' END
-        FROM evidence e WHERE v.id=e.id RETURNING v.status
+        FROM evidence e WHERE v.id=e.id RETURNING v.status, v.version
     """, slug=slug, id=vid, independent=independent)).first()
     if row:
         if row.status == "released":
             await connectors.enqueue(conn, vid)
         action = "skill.release" if row.status == "released" else "skill.invalid_checks"
-        await audit(conn, None, action, str(vid))
+        await audit(conn, None, action, str(vid), skill=slug, version=row.version)
 
 
 async def pending(conn, slug, vid, user, *, reviewing=False):
@@ -383,7 +383,8 @@ async def retry(slug: str, vid: UUID, user=Depends(identity.current_user)):
                 passed=0, case_results='{}', reason='' WHERE id=:id
         """, id=vid)
         await query(conn, "INSERT INTO skill_jobs (version_id) VALUES (:id)", id=vid)
-        await audit(conn, user["id"], "skill.retry", str(vid))
+        await audit(conn, user["id"], "skill.retry", str(vid), skill=slug,
+                    version=row["version"], client="mcp" if "mcp_scopes" in user else "portal")
         return version_info(await latest(conn, slug), user, show_feedback=True)
 
 

@@ -268,6 +268,10 @@ async def exercise(api):
     assert await connectors.process_one() and await connectors.process_one()
     assert all(r["status"] == "delivered" for r in (await api.get("/api/deliveries")).json())
     assert len(pulls) == 1
+    for action in ("delivery.success", "delivery.failure", "delivery.retry"):
+        query_string = dict(skill="demo", action=action)
+        events = (await api.get("/api/access/activity", params=query_string)).json()["items"]
+        assert events and {e["version"] for e in events} == {"1.0.0"}, (action, events)
     # A restored gateway needs its installation's encryption key.
     with TemporaryDirectory() as directory:
         path = Path(directory) / "external.key"
