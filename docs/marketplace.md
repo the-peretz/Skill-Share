@@ -106,6 +106,9 @@ to the name, description, changelog and evaluation cases: submission returns 422
 and names the fields to correct. Existing versions stay readable. The portal marks
 hidden characters with their code points.
 
+A credential value that is a call or an index, such as an environment lookup, is
+not reported unless a literal is supplied with it. A method named `eval` or `exec`
+is not reported, except on `window`, `globalThis`, `global`, `self` and `builtins`.
 Python files also undergo
 syntax tree inspection for process launches and dynamic calls, including
 simple import aliases. A `python-unverified` result means the parser failed

@@ -58,8 +58,57 @@ class Analysis(unittest.TestCase):
         self.assertTrue(analyzer.non_printing("\ufeffName"))
         self.assertFalse(analyzer.non_printing("Family \U0001f468\u200d\U0001f469"))
 
+    def test_secret_values(self):
+        def flagged(text):
+            return "credential" in analyzer.analyze({"a.txt": text})["a.txt"]["findings"]
+
+        for text in (
+                'api_key = os.environ["OPENAI_API_KEY"]', "password = getpass.getpass()",
+                'access_token = response.json()["access_token"]', 'api_key = os.getenv("OPENAI_API_KEY")',
+                'api_key=os.environ.get("OPENAI_API_KEY", "")', 'client_secret: process.env["CLIENT_SECRET"]',
+                "const apiKey = process.env?.[name]", "access_token = response?.json()",
+                'password = str(os.environ["DB_PASSWORD"])', "password = generate_password(length=32)",
+                'api_key = os.getenv("OPENAI_API_KEY") or getpass.getpass()'):
+            with self.subTest(text=text):
+                self.assertFalse(flagged(text))
+        for text in (
+                'api_key = "sk-synthetic0000"', "password: hunter2hunter2", '"password": "hunter2hunter2"',
+                "'client_secret': 'synthetic-secret'", "access_token=synthetic.token.value",
+                "password = 'synthetic-secret'[0:]", "password: hunter2hunter2 (production)",
+                "password=abc+def/ghi(", "password = str('literal-secret-value')",
+                'api_key = SecretStr("literal-secret-value")', 'password = base64.b64decode("c3ludGhldGljCg==")',
+                'password = os.getenv("X", "literal-default-secret")',
+                'password = os.environ.get("X", "literal-default-secret")',
+                'password = os.getenv("X") or "literal-default-secret"',
+                'access_token = response.json()["t"] or "literal-default-secret"',
+                'const apiKey = config["k"] || "literal-default-secret"',
+                "AKIA" + "A" * 16, "ghp_" + "a" * 36):
+            with self.subTest(text=text):
+                self.assertTrue(flagged(text))
+
+    def test_dynamic_code(self):
+        def flagged(text, name="a.js"):
+            return "dynamic-code" in analyzer.analyze({name: text})[name]["findings"]
+
+        for text in ("pattern.exec(line)", "model.eval()", "self.model.eval()", "/a+/.exec(text)",
+                     "regex?.exec(value)", "items[0].eval()", "myself.eval()", "lines\n    .exec()"):
+            with self.subTest(text=text):
+                self.assertFalse(flagged(text))
+        self.assertFalse(flagged("import torch\nmodel.eval()", "a.py"))
+        for text in ("eval(x)", "exec (code)", "EVAL(x)", "window.eval(y)", "globalThis.eval(y)", "self.eval(y)",
+                     "builtins.exec(y)", "__builtins__.eval(y)", "global.eval(y)", "window . eval (y)",
+                     "window?.eval(y)", "window .eval(y)", "globalThis\n  .eval(y)", "[...eval(x)]",
+                     "Then stop. eval(x)", "a = eval(x)"):
+            with self.subTest(text=text):
+                self.assertTrue(flagged(text))
+        for code in ("import builtins as b\nb.eval('1')", "from builtins import eval as run\nrun('1')",
+                     "from builtins import exec as run\nrun('1')"):
+            with self.subTest(code=code):
+                self.assertTrue(flagged(code, "a.py"))
+
     def test_rules_stay_linear(self):
-        texts = ["\u200d a" * 50000, "\ufe0f" * 80000, "\U0001f3f4\U000e0067" * 30000]
+        texts = ["password=" * 29000 + "(", "password=" + "a." * 100000, "password=os.getenv('" * 12000,
+                 "password=a()" * 20000, "window " * 30000, "window" + " " * 200000, "\u200d a" * 50000]
         script = ("import json,sys; sys.path.insert(0, sys.argv[1]); import analyzer\n"
                   "for text in json.load(sys.stdin): analyzer.analyze({'a.txt': text})")
         subprocess.run([sys.executable, "-I", "-c", script, str(SCRIPT.parent)], input=json.dumps(texts),

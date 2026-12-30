@@ -25,11 +25,25 @@ NON_PRINTING = (
 TAG_FLAGS = re.compile(
     "\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067|\U000e0073\U000e0063\U000e0074"
     "|\U000e0077\U000e006c\U000e0073)\U000e007f")
+SECRET_NAME = r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*"""
+SECRET = r"[\w./+=-]{8,}"
+# A call or an index reads a value from elsewhere, unless a literal is supplied with it.
+SECRET_VALUE = "|".join((
+    r"""["']""" + SECRET,
+    r"(?![A-Za-z_](?:[\w.]|\?\.)*[(\[])" + SECRET,
+    r"""[\w.]*(?:getenv|environ\.get)\(\s*["'][^"'\n]{0,200}["']\s*,\s*["']""" + SECRET,
+    r"""[\w.]*\b(?:str|bytes|String|SecretStr|b64decode)\(\s*b?["']""" + SECRET,
+    r"""[A-Za-z_][\w.]*(?:(?:\([^()\n]{0,200}\)|\[[^\[\]\n]{0,200}\])[\w.]{0,80}){1,4}"""
+    r"""\s*(?:or\b|\|\||\?\?)\s*["']""" + SECRET,
+))
 RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
-    "dynamic-code": r"\b(?:eval|exec)\s*\(",
+    # A method named eval or exec is ordinary code, except on the objects that hold the builtin.
+    "dynamic-code": (r"(?:(?<!\.)|(?<=\.\.))\b(?:eval|exec)\s*\("
+                     r"|(?<![\w$])(?:window|globalThis|global|self|builtins|__builtins__)"
+                     r"\s*[?!]?\.\s*(?:eval|exec)\s*\("),
     "instruction-override": r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions\b",
-    "credential": r"""\b(?:api[_-]?key|password|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["']?[\w./+=-]{8,}|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b""",
+    "credential": SECRET_NAME + "(?:" + SECRET_VALUE + r")|\b(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b",
     "antivirus-test": r"\bEICAR-STANDARD-ANTIVIRUS-TEST-FILE\b",
     "control-character": NON_PRINTING,
 }
