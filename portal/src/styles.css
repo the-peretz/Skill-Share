@@ -241,6 +241,23 @@ pre {
   max-height: 440px;
   overflow: auto;
 }
+.hidden-char {
+  unicode-bidi: isolate;
+  background: #ffe08a;
+  color: #3d2c00;
+  border-radius: 3px;
+}
+.hidden-char::before {
+  content: attr(data-code);
+  font:
+    0.75em ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  padding: 0 2px;
+}
+.hidden-notice {
+  color: #a33a00;
+}
 .notice {
   background: #30281d;
   color: #ffda95;
@@ -736,21 +753,4 @@ footer svg {
 .identity select,
 .identity input {
   min-width: 0;
-}
-.hidden-char {
-  unicode-bidi: isolate;
-  background: #ffe08a;
-  color: #3d2c00;
-  border-radius: 3px;
-}
-.hidden-char::before {
-  content: attr(data-code);
-  font:
-    0.75em ui-monospace,
-    monospace;
-  white-space: pre-wrap;
-  padding: 0 2px;
-}
-.hidden-notice {
-  color: #a33a00;
 }
