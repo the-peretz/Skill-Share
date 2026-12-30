@@ -225,7 +225,6 @@ class Deployer:
             "key": self.key,
             "encrypt": "true",
             "use_lockfile": "true",
-            "expected_bucket_owner": self.account,
         }
         self.tf(
             "init",
