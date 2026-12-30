@@ -403,7 +403,8 @@ async def process_one():
         """, id=job.id, lease=job.lease, status=status)).first()
         if row:
             action = "delivery.success" if status == "delivered" else "delivery.failure"
-            await audit(conn, None, action, f"{job.channel} {job.version_id} attempt {job.attempts}")
+            await audit(conn, None, action, f"{job.channel} {job.version_id} attempt {job.attempts}",
+                        skill=job.slug, version=job.version)
     return True
 
 
@@ -440,7 +441,7 @@ async def deliveries(user=Depends(admin)):
 async def retry(delivery_id: int, user=Depends(admin)):
     async with engine.begin() as conn:
         row = (await query(conn, """
-            SELECT d.*,v.slug FROM release_deliveries d JOIN skill_versions v ON d.version_id=v.id
+            SELECT d.*,v.slug,v.version FROM release_deliveries d JOIN skill_versions v ON d.version_id=v.id
             WHERE d.id=:id AND d.status='failed'
         """, id=delivery_id)).first()
         if not row or not await resolve(conn, row, await release(conn, row.slug)):
@@ -451,5 +452,6 @@ async def retry(delivery_id: int, user=Depends(admin)):
         """, id=delivery_id)
         if not result.rowcount:
             raise HTTPException(409, "Delivery already retried")
-        await audit(conn, user["id"], "delivery.retry", f"{row.channel} {row.version_id}")
+        await audit(conn, user["id"], "delivery.retry", f"{row.channel} {row.version_id}",
+                    skill=row.slug, version=row.version)
         return {"status": "pending"}

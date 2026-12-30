@@ -9,6 +9,20 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import deploy_aws as deploy
 
+# Every top-level argument of Terraform's S3 backend. `terraform init` rejects any other name.
+# https://developer.hashicorp.com/terraform/language/backend/s3
+S3_BACKEND_ARGUMENTS = set("""
+    access_key acl allowed_account_ids assume_role assume_role_with_web_identity bucket
+    custom_ca_bundle dynamodb_endpoint dynamodb_table ec2_metadata_service_endpoint
+    ec2_metadata_service_endpoint_mode encrypt endpoint endpoints forbidden_account_ids
+    force_path_style http_proxy https_proxy iam_endpoint insecure key kms_key_id max_retries
+    no_proxy profile region retry_mode secret_key shared_config_files shared_credentials_file
+    shared_credentials_files skip_credentials_validation skip_metadata_api_check
+    skip_region_validation skip_requesting_account_id skip_s3_checksum sse_customer_key
+    sts_endpoint sts_region token use_dualstack_endpoint use_fips_endpoint use_lockfile
+    use_path_style workspace_key_prefix
+""".split())
+
 
 class Deployment(TestCase):
     def test_task_failure_blocks_services(self):
@@ -158,6 +172,8 @@ class Deployment(TestCase):
         def tf(op, *args, **kwargs):
             if op == "init":
                 self.assertIn("-backend-config=use_lockfile=true", args)
+                backend = {a.split("=")[1] for a in args if a.startswith("-backend-config=")}
+                self.assertLessEqual(backend, S3_BACKEND_ARGUMENTS)
             elif op == "output":
                 return json.dumps({k: {"value": v} for k, v in outputs.items()})
             elif op == "plan":

@@ -21,7 +21,7 @@ async def claim():
             UPDATE skill_jobs j SET attempts=attempts+1, lease=gen_random_uuid(), due=now()+interval '5 minutes'
             FROM next, skill_versions v
             WHERE j.version_id=next.version_id AND v.id=j.version_id
-            RETURNING v.id, v.slug, v.cases, v.manifest, v.status, j.attempts, j.lease
+            RETURNING v.id, v.slug, v.version, v.cases, v.manifest, v.status, j.attempts, j.lease
         """)).first()
 
 
@@ -82,7 +82,8 @@ async def process(job):
             return
         scan, evaluation, results, reason = result
         summary = "Static scan blocked package" if scan == "failed" else reason
-        await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {summary}")
+        await audit(conn, None, "skill.check", f"{job.id} {scan} {evaluation} {summary}",
+                    skill=job.slug, version=job.version)
         if "error" in result and job.attempts < 3:
             await query(conn, """
                 INSERT INTO skill_jobs (version_id, attempts, due)
