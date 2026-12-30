@@ -62,7 +62,8 @@ def cipher(*, create=False):
 
 
 async def configure(conn):
-    global active, managed
+    global active, managed, LONG_ANSWER
+    LONG_ANSWER = output_limit()
     base, model = os.getenv("MODEL_BASE_URL", ""), os.getenv("MODEL_NAME", "")
     key = secret("MODEL_API_KEY")
     managed = bool(base or model or key)
@@ -120,29 +121,84 @@ async def destination(connection):
     return url.copy_with(host=answers[0][4][0])
 
 
-async def complete(connection, instruction, prompt):
+# Output tokens requested for drafts, reviews and replacement files. Set by configure().
+LONG_ANSWER = 8000
+
+
+def output_limit():
+    value = os.getenv("MODEL_MAX_OUTPUT_TOKENS") or "8000"
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 512 <= int(value) <= 32000:
+        raise RuntimeError("Set MODEL_MAX_OUTPUT_TOKENS to a whole number from 512 to 32000")
+    return int(value)
+
+
+class AnswerTooLong(ValueError):
+    def __init__(self):
+        super().__init__("The answer was longer than the limit")
+
+
+# Connections that last worked with max_completion_tokens and no temperature.
+completion_form: set[tuple[str, str]] = set()
+
+
+async def complete(connection, instruction, prompt, limit=None):
+    """Ask for a short answer, or pass limit to ask for a long one."""
+    long, limit = limit is not None, limit or 512
     original = connection.endpoint()
     data = {"model": connection.model, "messages": [{"role": "system", "content": instruction},
-                                                    {"role": "user", "content": prompt}],
-            "max_tokens": 512, "temperature": 0}
+                                                    {"role": "user", "content": prompt}]}
     headers = {"Host": original.netloc.decode(), "Accept-Encoding": "identity"}
     if connection.key:
         headers["Authorization"] = "Bearer " + connection.key
-    async with asyncio.timeout(30):
-        target = await destination(connection)
-        async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
-            async with client.stream("POST", target, json=data, headers=headers,
-                                     extensions={"sni_hostname": original.host}) as response:
-                if response.status_code != 200:
-                    raise ValueError()
-                raw = bytearray()
-                async for part in response.aiter_raw():
-                    raw.extend(part)
-                    if len(raw) > 65536:
+    # Long answers take longer to write and need more room once escaped as JSON.
+    seconds, size = (240, 512 * 1024) if long else (30, 65536)
+    known = (connection.base_url, connection.model)
+    first = known in completion_form
+    async with asyncio.timeout(seconds):
+        async with httpx.AsyncClient(timeout=seconds - 5, trust_env=False, follow_redirects=False) as client:
+            for newer in (first, not first):
+                # max_completion_tokens also counts hidden reasoning, so leave room for it.
+                options = ({"max_completion_tokens": limit + 4096} if newer
+                           else {"max_tokens": limit, "temperature": 0})
+                target = await destination(connection)
+                async with client.stream("POST", target, json={**data, **options}, headers=headers,
+                                         extensions={"sni_hostname": original.host}) as response:
+                    if response.status_code == 400 and newer == first:
+                        # Read a little of the error, only to see whether it refuses our parameters.
+                        error = bytearray()
+                        async for part in response.aiter_raw():
+                            error.extend(part)
+                            if len(error) >= 4096:
+                                break
+                        if any(name in error[:4096] for name in
+                               (b"max_tokens", b"max_completion_tokens", b"temperature")):
+                            continue
+                    if response.status_code != 200:
                         raise ValueError()
-    choice, = json.loads(raw)["choices"]
+                    raw = bytearray()
+                    async for part in response.aiter_raw():
+                        raw.extend(part)
+                        if len(raw) > size:
+                            raise ValueError()
+                break
+    # Long calls can be refused for their size, so they do not decide how evaluation is asked.
+    if not long:
+        (completion_form.add if newer else completion_form.discard)(known)
+    body = json.loads(raw)
+    choice, = body["choices"]
+    if choice["finish_reason"] == "length":
+        raise AnswerTooLong()
+    if newer:
+        # Hold the visible answer to the limit when the provider counts reasoning separately.
+        usage = body.get("usage") or {}
+        reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+        if reasoning is not None and usage["completion_tokens"] - reasoning > limit:
+            raise AnswerTooLong()
     message = choice["message"]
     content = message["content"]
+    # Without that count, allow eight characters for each token.
+    if newer and reasoning is None and isinstance(content, str) and len(content) > limit * 8:
+        raise AnswerTooLong()
     if (choice["finish_reason"] != "stop" or message["role"] != "assistant"
             or not isinstance(content, str) or not content.strip()
             or (connection.key and connection.key in content)):

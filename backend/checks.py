@@ -37,7 +37,7 @@ async def scan(files, expected):
     return validate_scan(expected, result)
 
 
-async def generate(instruction, prompt):
+async def generate(instruction, prompt, limit=None):
     if not gateway.active:
         raise ValueError("Model unavailable")
-    return await gateway.complete(gateway.active, instruction, prompt)
+    return await gateway.complete(gateway.active, instruction, prompt, limit)

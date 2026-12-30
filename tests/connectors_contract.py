@@ -75,10 +75,14 @@ async def authoring_contract(api):
     with patch.object(checks, "generate", AsyncMock(side_effect=RuntimeError("private"))):
         failure = await api.post(endpoint, json=dict(body, action="cases"))
         assert failure.status_code == 503 and "private" not in failure.text
+    with patch.object(checks, "generate", AsyncMock(side_effect=gateway.AnswerTooLong())):
+        failure = await api.post(endpoint, json=dict(body, action="cases"))
+        assert (failure.status_code, failure.json()["detail"]) == (502, "The answer was longer than the limit")
     with patch.object(checks, "generate", AsyncMock()) as generate:
         for action, data in [("cases", {"cases": [case]}), ("plan", {"plan": [item]})]:
             generate.return_value = json.dumps(data)
             assert (await api.post(endpoint, json=dict(body, action=action))).json() == data
+            assert generate.await_args.args[2] == 8000
         for action, data in [
             ("cases", {"cases": [case] * 9}), ("cases", {"cases": [dict(case, contains=[])]}),
             ("cases", {"cases": [dict(case, input="a" * 4097)]}),
@@ -223,6 +227,10 @@ async def exercise(api):
         for action in ("review", "generate"):
             assert (await api.post("/api/assist", json=dict(action=action, text="test"))).json() == {"output": "advice"}
         assert generate.await_count == 2
+        assert generate.await_args.args[2] == 8000
+        generate.side_effect = gateway.AnswerTooLong()
+        failure = await api.post("/api/assist", json=dict(action="generate", text="test"))
+        assert (failure.status_code, failure.json()["detail"]) == (502, "The answer was longer than the limit")
 
     await authoring_contract(api)
     for slug, scope in [("team", dict(team_id=str(team))), ("dept", dict(department_id=str(dept))), ("demo", {})]:

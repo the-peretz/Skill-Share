@@ -35,6 +35,21 @@ services:
 
 The file contains a URL-safe base64-encoded 32-byte key, as produced by `cryptography.fernet.Fernet.generate_key()`. Keep this separate from the model provider API key. When moving an existing installation to a secret manager, supply its original encryption key.
 
+## Request limits
+
+| Use | Output tokens | Time limit | Response size |
+| --- | --- | --- | --- |
+| Connection test, evaluation, Playground | 512 | 30 seconds | 64 KiB |
+| Drafting, AI review, supporting files, repair | 8,000 by default | 4 minutes | 512 KiB |
+
+Requests send `max_tokens` and `temperature: 0`. If the provider answers HTTP 400 and its error names `max_tokens`, `max_completion_tokens` or `temperature`, Skill-Share tries once more with `max_completion_tokens` and no temperature, as newer reasoning models require. It remembers which form worked for each base URL and model until the API restarts. Only 512-token requests change what is remembered. Because `max_completion_tokens` also counts hidden reasoning, this form adds 4,096 tokens to the limits above. An answer is still rejected when the provider reports more visible tokens than the limit. If it reports no reasoning token count, an answer longer than eight characters for each token of the limit is rejected.
+
+An answer cut off at the limit is discarded. Playground and assistance report "The answer was longer than the limit", and an evaluation case fails with a model error.
+
+Some models allow fewer than 8,000 output tokens, and some servers refuse a request when the prompt plus the output limit exceeds the model's context window. In both cases the connection test, evaluation and Playground can work while drafting and AI review report "Model unavailable". Set `MODEL_MAX_OUTPUT_TOKENS` to a value the model accepts and recreate the API. It takes a whole number from 512 to 32,000 and applies to the second row of the table. The time and size limits stay the same, so a high value helps only a model that can write that much within four minutes.
+
+The bundled Nginx waits 270 seconds for `/api/assist`, `/api/authoring` and `/mcp`. Give any other proxy or load balancer in front of them a read or idle timeout of at least that long. The AWS load balancer in this repository already allows 300 seconds. MCP clients may apply their own shorter timeouts.
+
 ## Local evaluation with Ollama
 
 The example below runs Ollama on the same Compose network. It needs disk space for model weights and enough memory for inference. Check the model's license and resource requirements before installation. The example deliberately uses a separate local file so a normal startup never downloads weights.

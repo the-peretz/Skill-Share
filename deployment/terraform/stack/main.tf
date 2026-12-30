@@ -56,7 +56,7 @@ variable "api_settings" {
   default = {}
   validation {
     condition = alltrue([for k in keys(var.api_settings) : contains([
-      "MODEL_ALLOWED_BASE_URLS", "OIDC_ENABLED", "OIDC_ISSUER", "OIDC_CLIENT_ID",
+      "MODEL_ALLOWED_BASE_URLS", "MODEL_MAX_OUTPUT_TOKENS", "OIDC_ENABLED", "OIDC_ISSUER", "OIDC_CLIENT_ID",
       "OIDC_AUTHORIZATION_URL", "OIDC_TOKEN_URL", "OIDC_JWKS_URL", "SCIM_ENABLED",
       "MCP_OAUTH_CLIENT_ID", "MCP_OAUTH_REDIRECT_URI", "GITHUB_IMPORT_ENABLED",
       "GITHUB_SYNC_ENABLED", "GITHUB_SYNC_REPO", "GITHUB_SYNC_ALLOWLIST",
