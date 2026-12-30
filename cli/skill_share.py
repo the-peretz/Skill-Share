@@ -1,6 +1,7 @@
 """A standard-library client for a single Skill-Share deployment."""
 import argparse
 import hashlib
+from http.client import HTTPException
 from io import BytesIO
 import json
 import os
@@ -14,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 import webbrowser
+import zlib
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 HOME = Path.home() / ".skill-share"
@@ -21,7 +23,8 @@ CONFIG = HOME / "session.json"
 SKILLS = Path.home() / ".agents" / "skills"
 VERSION = "0.4.0"
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
-ERRORS = (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError)
+ERRORS = (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError,
+          HTTPException, EOFError, zlib.error)
 
 
 def origin(address):

@@ -153,6 +153,23 @@ class Distribution(unittest.TestCase):
             self.assertEqual((target / "SKILL.md").read_text(), "mine")
 
 
+    def test_sync_continues_past_a_corrupt_archive(self):
+        routes = {**release("first", b"hello world " * 50), **release("second"),
+                  "/api/installs": b'[{"slug":"first"},{"slug":"second"}]'}
+        data = bytearray(routes["/api/skills/first/download"])
+        start = 30 + len("SKILL.md")  # The deflate stream follows the local file header.
+        data[start:start + 2] = b"\xff\xff"
+        routes["/api/skills/first/download"] = bytes(data)
+        with tempfile.TemporaryDirectory() as work, serve(routes) as (origin, _):
+            home = Path(work)
+            run = command(home, origin, "sync")
+            self.assertEqual(run.returncode, 1, run.stderr)
+            first, second = json.loads(run.stdout)
+            self.assertEqual((first["slug"], first["ok"]), ("first", False))
+            self.assertEqual(second["slug"], "second")
+            self.assertEqual((home / ".agents/skills/second/SKILL.md").read_text(), "ok")
+            self.assertFalse((home / ".agents/skills/first").exists())
+
     def test_files(self):
         from skill_share import unpack
         with tempfile.TemporaryDirectory() as d:
