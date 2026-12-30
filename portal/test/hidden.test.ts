@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { codePoint, hiddenSummary, splitHidden } from "../src/hidden.ts";
+
+const marked = (text: string) =>
+  splitHidden(text)
+    .filter((part) => part.hidden)
+    .flatMap((part) => Array.from(part.text, codePoint));
+
+test("splits hidden characters out without changing the text", () => {
+  const text = "a\u{E0041}\u{E0042}b\u200B c";
+  assert.deepEqual(splitHidden(text), [
+    { text: "a", hidden: false },
+    { text: "\u{E0041}\u{E0042}", hidden: true },
+    { text: "b", hidden: false },
+    { text: "\u200B", hidden: true },
+    { text: " c", hidden: false },
+  ]);
+  assert.equal(
+    splitHidden(text)
+      .map((part) => part.text)
+      .join(""),
+    text,
+  );
+  assert.deepEqual(splitHidden(""), []);
+});
+
+test("marks controls, invisible letters and encoded runs", () => {
+  const points = [
+    0x01, 0x1f, 0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x180e, 0x200b, 0x200f,
+    0x202e, 0x2060, 0x206f, 0x3164, 0xfff9, 0xffa0, 0xe0000, 0xe0041, 0xe0100,
+  ];
+  for (const point of points)
+    assert.equal(marked("x" + String.fromCodePoint(point)).length, 1);
+  assert.deepEqual(marked("a\uFEFFb"), ["U+FEFF"]);
+  assert.deepEqual(marked("a\u200D\u200Cb"), ["U+200D", "U+200C"]);
+  assert.deepEqual(marked("a\uFE0F\uFE0Fb"), ["U+FE0F", "U+FE0F"]);
+  assert.equal(marked("a\uFE0F\u200D\uFE0Fb").length, 3);
+});
+
+test("leaves ordinary text, emoji and joining scripts alone", () => {
+  for (const text of [
+    "Line\r\n\ttab",
+    "\uFEFF# Title",
+    "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    "\u2764\uFE0F\u200D\u{1F525}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
+    "\u0915\u094D\u200D\u0937",
+  ])
+    assert.deepEqual(marked(text), []);
+});
+
+test("summarizes how many and which characters are hidden", () => {
+  assert.deepEqual(hiddenSummary("a\u200B\u200B\u{E0041}"), {
+    count: 3,
+    codes: ["U+200B", "U+E0041"],
+  });
+  assert.deepEqual(hiddenSummary("plain"), { count: 0, codes: [] });
+});

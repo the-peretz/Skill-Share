@@ -12,7 +12,15 @@ import {
   type Inspection,
   type Workspace,
 } from "./model";
-import { ModelNotice, ModelDisclosure, Options, Title, useAction } from "./ui";
+import {
+  ModelNotice,
+  ModelDisclosure,
+  Options,
+  Title,
+  useAction,
+  HiddenNotice,
+  Noticed,
+} from "./ui";
 
 import {
   BundlePreview,
@@ -297,13 +305,18 @@ export function Editor({
           <h2>Skill details</h2>
           <label>
             Name
-            <input
-              required
-              name="name"
-              maxLength={100}
-              defaultValue={resumed?.name ?? base?.v.name}
-              placeholder="Meeting summary"
-            />
+            <Noticed initial={resumed?.name ?? base?.v.name}>
+              {(watch) => (
+                <input
+                  required
+                  name="name"
+                  maxLength={100}
+                  defaultValue={resumed?.name ?? base?.v.name}
+                  placeholder="Meeting summary"
+                  onChange={watch}
+                />
+              )}
+            </Noticed>
           </label>
           <div className="pair">
             <label>
@@ -331,29 +344,39 @@ export function Editor({
           </div>
           <label>
             Description
-            <textarea
-              required
-              name="description"
-              maxLength={4096}
-              defaultValue={resumed?.description ?? base?.v.description}
-              rows={3}
-            />
+            <Noticed initial={resumed?.description ?? base?.v.description}>
+              {(watch) => (
+                <textarea
+                  required
+                  name="description"
+                  maxLength={4096}
+                  defaultValue={resumed?.description ?? base?.v.description}
+                  rows={3}
+                  onChange={watch}
+                />
+              )}
+            </Noticed>
           </label>
           <label>
             Changelog (optional)
-            <textarea
-              name="changelog"
-              rows={2}
-              maxLength={4096}
-              defaultValue={
-                resumed
-                  ? resumed.changelog
-                  : base && base.s.latest.id !== base.v.id
-                    ? "Restore v" + base.v.version
-                    : ""
-              }
-              placeholder="What changed in this version?"
-            />
+            <Noticed initial={resumed?.changelog}>
+              {(watch) => (
+                <textarea
+                  name="changelog"
+                  rows={2}
+                  maxLength={4096}
+                  defaultValue={
+                    resumed
+                      ? resumed.changelog
+                      : base && base.s.latest.id !== base.v.id
+                        ? "Restore v" + base.v.version
+                        : ""
+                  }
+                  placeholder="What changed in this version?"
+                  onChange={watch}
+                />
+              )}
+            </Noticed>
             <span>Visible to everyone who can read this version.</span>
           </label>
           <div className="pair">
@@ -509,6 +532,7 @@ export function Editor({
                   rows={i ? 4 : 9}
                   onChange={(e) => change({ content: e.target.value })}
                 />
+                <HiddenNotice text={file.content} />
               </div>
             );
           })}
@@ -572,6 +596,7 @@ export function Editor({
                     rows={3}
                     onChange={(e) => update({ input: e.target.value })}
                   />
+                  <HiddenNotice text={c.input} />
                 </label>
                 <label>
                   Expected phrases
@@ -582,6 +607,7 @@ export function Editor({
                     rows={2}
                     onChange={(e) => update({ expected: e.target.value })}
                   />
+                  <HiddenNotice text={c.expected} />
                   <span>Use up to 16 phrases of 100 characters each.</span>
                 </label>
               </div>

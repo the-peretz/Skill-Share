@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Workspace } from "./model";
-import { Refresh, Resource, Title } from "./ui";
+import { Refresh, Resource, Title, Visible } from "./ui";
 import "./analytics.css";
 
 type Day = { date: string; active_users: number; releases: number };
@@ -153,7 +153,9 @@ function Lists({ report: r }: { report: Report }) {
               <li key={s.slug}>
                 <a href={"#skill/" + s.slug}>
                   <span className="between">
-                    <strong>{s.name}</strong>
+                    <strong>
+                      <Visible text={s.name} />
+                    </strong>
                     <span>
                       {s.installs} {s.installs === 1 ? "install" : "installs"}
                     </span>
@@ -180,7 +182,7 @@ function Lists({ report: r }: { report: Report }) {
               <li key={s.slug}>
                 <a className="between" href={"#skill/" + s.slug + "/review"}>
                   <strong>
-                    {s.name} · v{s.version}
+                    <Visible text={s.name} /> · v{s.version}
                   </strong>
                   <span>{utc(s.created_at)} UTC</span>
                 </a>

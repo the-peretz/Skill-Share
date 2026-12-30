@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { buildPackage, type Inspection, type Workspace } from "./model";
 import type { FileRow } from "./drafts";
-import { useAction } from "./ui";
+import { useAction, Visible } from "./ui";
 
 type Example = { input: string; expected: string };
 type Resource = { path: string; purpose: string };
@@ -93,13 +93,16 @@ export function Suggestions({
       {failed && (
         <div className="inset stack">
           <h3>Repair v{failed.version}</h3>
-          <p>{failed.reason}</p>
+          <p>
+            <Visible text={failed.reason} />
+          </p>
           {failed.cases.map(
             (c, i) =>
               failed.case_results[i] === false && (
                 <pre key={i}>
-                  {c.input}
-                  {"\n"}Expected {c.contains.join(", ")}
+                  <Visible
+                    text={c.input + "\nExpected " + c.contains.join(", ")}
+                  />
                 </pre>
               ),
           )}
@@ -141,8 +144,9 @@ export function Suggestions({
           {result.cases?.map((c, i) => (
             <div className="stack" key={i}>
               <pre>
-                {c.input}
-                {"\n"}Expected {c.contains.join(", ")}
+                <Visible
+                  text={c.input + "\nExpected " + c.contains.join(", ")}
+                />
               </pre>
               <button
                 type="button"
@@ -169,7 +173,9 @@ export function Suggestions({
           ))}
           {result.plan?.map((item) => (
             <div key={item.path}>
-              <p>{item.purpose}</p>
+              <p>
+                <Visible text={item.purpose} />
+              </p>
               <button
                 type="button"
                 disabled={!ready}
@@ -184,11 +190,15 @@ export function Suggestions({
               {existing && (
                 <>
                   <h3>Current {existing.path}</h3>
-                  <pre>{existing.content}</pre>
+                  <pre>
+                    <Visible text={existing.content} />
+                  </pre>
                 </>
               )}
               <h3>Proposed {result.path}</h3>
-              <pre>{result.content}</pre>
+              <pre>
+                <Visible text={result.content} />
+              </pre>
               <button
                 type="button"
                 disabled={disabled}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Workspace } from "./model";
-import { Badge, Refresh, Resource, Title, useAction } from "./ui";
+import { Badge, Refresh, Resource, Title, useAction, Visible } from "./ui";
 
 export function Assistance({
   w,
@@ -64,7 +64,9 @@ export function Assistance({
       {feedback}
       {output && (
         <>
-          <pre>{output}</pre>
+          <pre>
+            <Visible text={output} />
+          </pre>
           {apply && (
             <button
               type="button"

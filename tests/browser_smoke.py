@@ -113,6 +113,30 @@ def community_import(page, button, sample):
     page.unroute("**/api/drafts", drafts)
 
 
+def hidden_characters(page, button):
+    text = "Plain\U000e0041 text\u202e"
+    data = BytesIO()
+    with ZipFile(data, "w") as bundle:
+        bundle.writestr("SKILL.md", text)
+    page.get_by_label("Preview .skill or ZIP").set_input_files(
+        dict(name="hidden.skill", mimeType="application/zip", buffer=data.getvalue()))
+    preview = page.locator("details pre").filter(has_text="Plain")
+    page.locator("details").filter(has=page.locator("pre").filter(has_text="Plain")).locator("summary").click()
+    marks = preview.locator(".hidden-char")
+    expect(marks).to_have_count(2)
+    drawn = "element => getComputedStyle(element, '::before').content"
+    assert marks.first.evaluate(drawn) == '"U+E0041"'
+    assert preview.text_content() == text  # The marker adds nothing to copied text.
+    button("Cancel preview").click()
+    for field in (page.locator('[name="name"]'), page.get_by_label("refs/example.txt content")):
+        original = field.input_value()
+        field.fill(original + "\u200b")
+        expect(page.get_by_text("Non-printing characters: 1 (U+200B)", exact=True)).to_be_visible()
+        assert field.input_value() == original + "\u200b"
+        field.fill(original)
+        expect(page.locator(".hidden-notice")).to_have_count(0)
+
+
 def scoped_feedback(page, button):
     stale = []
     page.locator('nav a[href="#playground"]').click()
@@ -294,6 +318,7 @@ def journey(page, secret):
     archive.set_input_files(dict(name="sample.skill", mimeType="application/zip", buffer=data.getvalue()))
     button("Replace package").click()
     assert page.get_by_label("refs/example.txt content").input_value() == "example"
+    hidden_characters(page, button)
     button("Discard draft").click()
     button("Confirm discard").click()
     page.get_by_text("Saved draft discarded. Current edits remain.", exact=True).wait_for()

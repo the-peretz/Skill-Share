@@ -737,3 +737,20 @@ footer svg {
 .identity input {
   min-width: 0;
 }
+.hidden-char {
+  unicode-bidi: isolate;
+  background: #ffe08a;
+  color: #3d2c00;
+  border-radius: 3px;
+}
+.hidden-char::before {
+  content: attr(data-code);
+  font:
+    0.75em ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  padding: 0 2px;
+}
+.hidden-notice {
+  color: #a33a00;
+}
