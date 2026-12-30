@@ -69,13 +69,6 @@ owners and managers can retry failed or unavailable checks on the latest
 pending version. Both checks run again. A successful retry can release an
 already approved version immediately.
 
-Upgrading does not rescan versions that were already checked, including released
-ones. Checks still queued at the time of the upgrade use the new rules. To apply
-current rules to a checked version, submit its contents as a new version. Retry
-is only offered for the latest pending version after a failed or unavailable
-check, so it cannot recheck a version that passed or was released. A retry runs
-the current rules.
-
 ### Scan before submitting
 
 On a POSIX system with Python 3.11 or newer, run the following from a trusted
@@ -140,6 +133,13 @@ Static checks can miss secrets or unsafe instructions and can flag legitimate
 content. Inspect every file before approval and use least privilege when
 running skills. Neither scanner nor evaluator executes the package. The
 worker rejects malformed responses, incomplete coverage and digest mismatches.
+
+Upgrading does not rescan versions that were already checked, including released
+ones. Checks still queued at the time of the upgrade use the new rules. To apply
+current rules to a checked version, submit its contents as a new version. Retry
+is only offered for the latest pending version after a failed or unavailable
+check, so it cannot recheck a version that passed or was released. A retry runs
+the current rules.
 
 The API runs one database-backed worker per process. Jobs use a five-minute
 lease with a unique claim ID and up to three automatic attempts on transient
