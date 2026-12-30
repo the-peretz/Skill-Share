@@ -9,7 +9,7 @@ import { Analytics } from "./analytics";
 import { Gateway } from "./gateway";
 import { Deliveries } from "./connectors";
 import { handBack, SingleSignOn } from "./federation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ChartColumn,
@@ -41,7 +41,7 @@ import {
   type Workspace,
   type Group,
 } from "./model";
-import { Resource, useAction } from "./ui";
+import { Resource, SessionToken, useAction } from "./ui";
 import { Account, Admin, Audit, Device } from "./people";
 import { Catalog, SkillPage } from "./catalog";
 import { Editor, Playground } from "./editor";
@@ -218,11 +218,16 @@ const management: [string, string, LucideIcon][] = [
   ["deliveries", "Deliveries", Send],
   ["audit", "Audit log", ScrollText],
 ];
-function Portal(w: Workspace) {
+function Portal(w: Workspace & { covered: RefObject<boolean> }) {
   const [hash, navigate] = useState(location.hash),
     [open, toggle] = useState(false);
   useEffect(() => {
-    function change() {
+    function change(e: HashChangeEvent) {
+      // Browser history must not replace the page behind the sign-in dialog.
+      if (w.covered.current) {
+        history.replaceState(null, "", e.oldURL);
+        return;
+      }
       navigate(location.hash);
       toggle(false);
       window.scrollTo(0, 0);
@@ -391,12 +396,15 @@ function Portal(w: Workspace) {
   );
 }
 function App() {
-  const [{ session, ended }, set] = useState<{
+  // The user from a renewed sign-in, until the next refresh reads /me again.
+  const [{ session, ended, user: renewed }, set] = useState<{
       session?: Session;
       ended?: boolean;
+      user?: User;
     }>({}),
     [revision, reset] = useState(0);
   const loaded = useRef(false),
+    covered = useRef(false),
     focused = useRef<HTMLElement | null>(null);
   // Return to where the person was once the sign-in dialog is gone.
   useEffect(() => {
@@ -422,7 +430,8 @@ function App() {
       // The consent page holds nothing to keep.
       if (pendingAuthorization !== null) return {};
       focused.current = document.activeElement as HTMLElement | null;
-      return { session, ended: true };
+      covered.current = true;
+      return { ...current, ended: true };
     });
   const request = api(session.token, expire);
   if (pendingAuthorization !== null)
@@ -434,6 +443,7 @@ function App() {
       />
     );
   function discard() {
+    covered.current = false;
     location.hash = "discover";
     set({});
   }
@@ -442,44 +452,51 @@ function App() {
     discard();
   }
   function renew(next: Session) {
+    covered.current = false;
     if (next.user.id !== session!.user.id) location.hash = "discover";
     else if (!loaded.current) reset((n) => n + 1);
-    set({ session: next });
+    set({ session: next, user: next.user });
   }
   return (
     <>
       <div inert={ended}>
-        <CatalogProvider key={session.user.id}>
-          <Resource
-            key={revision}
-            load={() => {
-              loaded.current = false;
-              return Promise.all([
-                request<Group[]>("/teams"),
-                request<Group[]>("/departments"),
-                request<Workspace["capabilities"]>("/capabilities"),
-                request<User>("/me"),
-              ]).then((values) => {
-                loaded.current = true;
-                return values;
-              });
-            }}
-          >
-            {([teams, departments, capabilities, user]) => (
-              <Portal
-                {...{
-                  teams,
-                  departments,
-                  capabilities,
-                  user,
-                  request,
-                  logout,
-                  refresh: () => reset((n) => n + 1),
-                }}
-              />
-            )}
-          </Resource>
-        </CatalogProvider>
+        <SessionToken value={session.token}>
+          <CatalogProvider key={session.user.id}>
+            <Resource
+              key={revision}
+              load={() => {
+                loaded.current = false;
+                return Promise.all([
+                  request<Group[]>("/teams"),
+                  request<Group[]>("/departments"),
+                  request<Workspace["capabilities"]>("/capabilities"),
+                  request<User>("/me"),
+                ]).then((values) => {
+                  loaded.current = true;
+                  return values;
+                });
+              }}
+            >
+              {([teams, departments, capabilities, user]) => (
+                <Portal
+                  {...{
+                    teams,
+                    departments,
+                    capabilities,
+                    user: renewed ?? user,
+                    request,
+                    logout,
+                    refresh: () => {
+                      set((current) => ({ ...current, user: undefined }));
+                      reset((n) => n + 1);
+                    },
+                    covered,
+                  }}
+                />
+              )}
+            </Resource>
+          </CatalogProvider>
+        </SessionToken>
       </div>
       {ended && <Login setup={false} enter={renew} discard={discard} />}
     </>

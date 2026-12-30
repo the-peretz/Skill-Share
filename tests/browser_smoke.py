@@ -1,6 +1,7 @@
 """Run a complete user journey in a temporary stack with Playwright Chromium."""
 from io import BytesIO
 import os
+import re
 import signal
 import time
 from zipfile import ZipFile
@@ -580,14 +581,27 @@ def journey(page, secret):
     token = sign_in(page)
     failed_repair(page, button, token)
     session_renewal(page, button, token)
+    page_load_renewal(page)
+    role_change(page, button)
+    leftover_sign_in_tab(page, button)
 
 
-def sign_in(page, email="casey@example.org", password="temporary sample password"):
-    page.locator('input[name="email"]').fill(email)
-    page.locator('input[name="password"]').fill(password)
+def sign_in(page, email="casey@example.org", password="temporary sample password", scope=None):
+    form = scope or page
+    form.locator('input[name="email"]').fill(email)
+    form.locator('input[name="password"]').fill(password)
     with page.expect_response("**/api/login") as response:
-        page.get_by_role("button", name="Sign in", exact=True).click()
+        form.get_by_role("button", name="Sign in", exact=True).click()
     return response.value.json()["token"]
+
+
+def sign_in_as_author(page, dialog=None):
+    if dialog is None:
+        page.get_by_role("button", name="Sign out", exact=True).click()
+    token = sign_in(page, "author@example.org", "sample password", scope=dialog)
+    if dialog is not None:
+        expect(dialog).to_have_count(0)
+    return token
 
 
 def failed_repair(page, button, token):
@@ -685,6 +699,12 @@ def session_renewal(page, button, token):
         assert page.evaluate("!document.activeElement.closest('[inert]')")
         page.keyboard.press("Tab")
     expect(dialog).to_be_visible()
+    # Browser history cannot move the covered page away from unsaved work.
+    for move in (page.go_back, page.go_forward, page.go_back):
+        move()
+        expect(page).to_have_url(re.compile("#submit$"), timeout=3000)
+    page.wait_for_timeout(200)
+    expect(dialog).to_be_visible()
     token = sign_in_again()
     assert content.input_value() == "Unsaved instructions"
     assert page.locator('[name="name"]').input_value() == "Unsaved skill"
@@ -774,6 +794,95 @@ def session_renewal(page, button, token):
     assert "Private to the first account" not in page.content()
     page.evaluate("location.hash = 'submit'")
     expect(content).to_have_value("")
+
+
+def page_load_renewal(page):
+    dialog = page.get_by_role("dialog")
+    token = sign_in_as_author(page)
+    assert page.request.post("/api/logout", headers={"Authorization": "Bearer " + token}).ok
+    page.evaluate("location.hash = 'installs'")
+    dialog.wait_for()
+    sign_in_as_author(page, dialog)
+    # The page whose own load was rejected loads again without another click.
+    page.get_by_role("heading", name="My installs", exact=True).wait_for()
+    expect(page.get_by_role("button", name="Try again", exact=True)).to_have_count(0)
+
+
+def role_change(page, button):
+    def api(method, path, token=None, data=None):
+        response = page.request.fetch("/api/" + path, method=method, data=data,
+                                      headers={"Authorization": "Bearer " + token} if token else {})
+        assert response.ok, (path, response.status, response.text())
+        return response.json()
+
+    owner = api("POST", "login", data=dict(email="casey@example.org",
+                                           password="temporary sample password"))["token"]
+    author = next(u["id"] for u in api("GET", "users", owner) if u["email"] == "author@example.org")
+    dialog = page.get_by_role("dialog")
+    content = page.locator('textarea[aria-label="SKILL.md content"]')
+    management = page.locator('nav a[href="#audit"]')
+
+    def change(is_admin):
+        # An account change ends that account's sessions.
+        api("PATCH", "users/" + author, owner, dict(is_admin=is_admin))
+        button("Save draft").click()
+        dialog.wait_for()
+        sign_in_as_author(page, dialog)
+
+    page.evaluate("location.hash = 'submit'")
+    content.fill("Kept while the role changes")
+    change(True)
+    management.wait_for()
+    expect(page.locator(".profile p")).to_have_text("Administrator")
+    expect(content).to_have_value("Kept while the role changes")
+    change(False)
+    expect(management).to_have_count(0)
+    expect(page.locator(".profile p")).not_to_have_text("Administrator")
+    expect(content).to_have_value("Kept while the role changes")
+
+    # A later refresh still shows what the server reports about the account.
+    def renamed(route):
+        response = route.fetch()
+        route.fulfill(response=response, json=dict(response.json(), name="Renamed author"))
+
+    page.locator('nav a[href="#discover"]').click()
+    page.route("**/api/me", renamed, times=1)
+    button("Refresh").click()
+    expect(page.locator(".profile strong")).to_have_text("Renamed author")
+
+
+def leftover_sign_in_tab(page, button):
+    """A tab once opened for signing in again can later sign in normally."""
+    origin = page.url.split("/#", 1)[0].rstrip("/")
+    finished = []
+
+    def finish(route):
+        finished.append(route.request.post_data_json)
+        route.fulfill(json=page.request.post("/api/login", data=dict(
+            email="casey@example.org", password="temporary sample password")).json())
+
+    stubs = {
+        "oidc": lambda route: route.fulfill(json=dict(issuer="https://id.example.org")),
+        "oidc/start": lambda route: route.fulfill(json=dict(
+            url=origin + "/oidc/callback?state=demo&code=mock", proof="fixture")),
+        "oidc/finish": finish,
+    }
+    for path, stub in stubs.items():
+        page.route("**/api/" + path, stub)
+    single = button("Sign in with single sign-on")
+    leave = "sessionStorage.setItem('oidc-tab', 'leftover')"
+    button("Sign out").click()
+    single.wait_for()
+    page.evaluate(leave)
+    page.goto("/")
+    single.wait_for()
+    assert page.evaluate("sessionStorage.getItem('oidc-tab')") is None
+    page.evaluate(leave)
+    single.click()
+    page.locator("aside").wait_for()
+    assert finished == [dict(state="demo", code="mock", proof="fixture")]
+    for path in stubs:
+        page.unroute("**/api/" + path)
 
 
 def main():

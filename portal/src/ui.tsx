@@ -1,4 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { CircleAlert, LoaderCircle, Plus, RefreshCw } from "lucide-react";
 import type { Group } from "./model";
 
@@ -36,6 +42,8 @@ export function useAction() {
     feedback: <ErrorMessage message={error} />,
   };
 }
+// The current session token, which changes when someone signs in again.
+export const SessionToken = createContext("");
 export function Resource<T>({
   load,
   children,
@@ -45,7 +53,15 @@ export function Resource<T>({
 }) {
   const [value, set] = useState<T>(),
     [error, fail] = useState(""),
-    [attempt, retry] = useState(0);
+    [attempt, retry] = useState(0),
+    token = useContext(SessionToken);
+  // A load that failed gets another try with the new session. Nothing was
+  // rendered from it, so there are no edits to lose.
+  useEffect(() => {
+    if (!error) return;
+    fail("");
+    retry(attempt + 1);
+  }, [token]);
   // Parents key the resource by route and request parameters.
   useEffect(() => {
     let active = true;

@@ -51,7 +51,11 @@ export async function testSignIn(
 
 // In a tab opened by signInInTab, pass the callback back without signing in here.
 export function handBack() {
-  if (location.pathname !== "/oidc/callback") return false;
+  // Loading anything else means the tab is no longer only there to sign in.
+  if (location.pathname !== "/oidc/callback") {
+    sessionStorage.removeItem(tabKey);
+    return false;
+  }
   const name = sessionStorage.getItem(tabKey);
   if (!name) return false;
   sessionStorage.removeItem(tabKey);
@@ -161,6 +165,7 @@ export function SingleSignOn({
                 "/oidc/start",
                 {},
               );
+              sessionStorage.removeItem(tabKey);
               sessionStorage.setItem(proofKey, start.proof);
               location.assign(start.url);
             })
