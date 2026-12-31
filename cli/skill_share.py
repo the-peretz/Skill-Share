@@ -65,13 +65,14 @@ class Client:
 
 
 def save(path, value):
-    with tempfile.NamedTemporaryFile(dir=HOME, mode="w", delete=False) as out:
-        try:
+    out = tempfile.NamedTemporaryFile(dir=HOME, mode="w", delete=False)
+    try:
+        with out:
             json.dump(value, out)
-            out.flush()
-            os.replace(out.name, path)
-        finally:
-            Path(out.name).unlink(missing_ok=True)
+        os.replace(out.name, path)
+    except BaseException:
+        Path(out.name).unlink(missing_ok=True)
+        raise
 
 
 def login(client, no_browser):
@@ -158,6 +159,30 @@ def unchanged(directory, hashes):
     return found == hashes.keys()
 
 
+def file_identity(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def backup_directory():
+    return Path(tempfile.mkdtemp(dir=SKILLS.parent, prefix=".skill-share-backup-"))
+
+
+def discard_unchanged(backup, slug, hashes):
+    # Editors can still write to open files while the subscription request runs.
+    try:
+        if hashes is not None and unchanged(backup / slug, hashes):
+            shutil.rmtree(backup)
+            return
+    except OSError as error:
+        print(f"Could not clean up {backup}: {error}", file=sys.stderr)
+        return
+    print(f"Kept changed files in {backup}", file=sys.stderr)
+
+
 def update(client, user, slug, action):
     slug_name(slug)
     SKILLS.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -177,8 +202,9 @@ def update(client, user, slug, action):
     if exists and (not old or not unchanged(target, old["files"])):
         raise ValueError(f"Refusing to replace modified or unmanaged directory {target}")
 
-    with tempfile.TemporaryDirectory(dir=SKILLS.parent) as temp:
-        stage = Path(temp) / "release"
+    stage = backup_directory() / slug
+    pending = False
+    try:
         if action != "uninstall":
             path = "registry/" + slug + "/manifest"
             meta = client.request(path)
@@ -188,33 +214,59 @@ def update(client, user, slug, action):
             unpack(stage, meta["files"], client.request(f"skills/{slug}/download", binary=True))
             if meta != client.request(path):
                 raise ValueError("Release changed during download")
-        # This account's subscriptions are not tied to another account's copy.
-        if action != "sync" and not foreign:
-            client.request("installs/" + slug, "DELETE" if action == "uninstall" else "PUT")
-        # Retain the original outside the temporary directory until the receipt commits.
-        backup = None
-        if exists:
-            backup = Path(tempfile.mkdtemp(dir=SKILLS.parent, prefix=".skill-share-backup-"))
-            target.rename(backup / slug)
-        moved = False
+        # Keep the original receipt on its own filesystem for atomic restoration.
+        state = Path(tempfile.mkdtemp(dir=HOME, prefix=".receipt-backup-"))
+        previous = state / receipt.name
+        keep_receipt = False
         try:
-            if backup and not unchanged(backup / slug, old["files"]):
-                raise ValueError(f"Files changed while updating {slug}")
-            if action == "uninstall":
-                receipt.unlink(missing_ok=True)
-            else:
-                stage.rename(target)
-                moved = True
-                save(receipt, dict(meta, origin=client.address, user=user))
-        except BaseException:
-            if moved:
-                target.rename(stage)
+            original = file_identity(receipt)
+            if original is not None:
+                shutil.copy2(receipt, previous, follow_symlinks=False)
+            backup = backup_directory() if exists else None
             if backup:
-                (backup / slug).rename(target)
-                backup.rmdir()
-            raise
-        if backup:
-            shutil.rmtree(backup)
+                target.rename(backup / slug)
+            moved = False
+            try:
+                if backup and not unchanged(backup / slug, old["files"]):
+                    raise ValueError(f"Files changed while updating {slug}")
+                if action == "uninstall":
+                    receipt.unlink(missing_ok=True)
+                else:
+                    stage.rename(target)
+                    moved = True
+                    save(receipt, dict(meta, origin=client.address, user=user))
+                if action != "sync" and not foreign:
+                    client.request("installs/" + slug, "DELETE" if action == "uninstall" else "PUT")
+            except BaseException:
+                keep_receipt = original is not None
+                # Reuse the staging directory even if saving the receipt filled the disk.
+                if (moved or action == "uninstall") and (target.exists() or target.is_symlink()):
+                    pending = True
+                    target.rename(stage)
+                if backup:
+                    (backup / slug).rename(target)
+                # A save can fail on either side of the atomic replacement.
+                if (moved or action == "uninstall") and file_identity(receipt) != original:
+                    if original is not None:
+                        previous.replace(receipt)
+                    else:
+                        receipt.unlink(missing_ok=True)
+                keep_receipt = False
+                if backup:
+                    backup.rmdir()
+                raise
+            if backup:
+                discard_unchanged(backup, slug, old["files"])
+        finally:
+            if keep_receipt:
+                print(f"Rollback incomplete. Receipt backup saved at {previous}", file=sys.stderr)
+            else:
+                shutil.rmtree(state)
+    finally:
+        if pending:
+            discard_unchanged(stage.parent, slug, meta["files"] if moved else None)
+        else:
+            shutil.rmtree(stage.parent)
     return {"slug": slug, "action": action, "path": str(target)}
 
 

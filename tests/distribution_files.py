@@ -1,8 +1,8 @@
 """Run with python3 tests/distribution_files.py."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 
 CLI = Path(__file__).resolve().parents[1] / 'cli'
@@ -103,6 +104,182 @@ def applied_by_040(home, address="https://old.example.org"):
     (home / ".skill-share").mkdir(mode=0o700, exist_ok=True)
     (home / ".skill-share/clients-backup.json").write_text(json.dumps(
         [(i, before[i], hashlib.sha256(after[i].encode()).hexdigest()) for i in before]))
+
+
+class SubscriptionClient:
+    address = "https://skills.example.org"
+
+    def __init__(self):
+        self.routes = release("demo", b"new")
+        self.mutations = []
+        self.on_request = None
+
+    def request(self, path, method="GET", binary=False):
+        if method == "GET":
+            data = self.routes["/api/" + path]
+            return data if binary else json.loads(data)
+        self.mutations.append((method, path))
+        if self.on_request:
+            self.on_request()
+        return {"ok": True}
+
+
+class SubscriptionRollback(unittest.TestCase):
+    def setUp(self):
+        import skill_share as cli
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.home = Path(work.name)
+        roots = patch.multiple(cli, HOME=self.home / ".skill-share",
+                               SKILLS=self.home / ".agents/skills")
+        roots.start()
+        self.addCleanup(roots.stop)
+        cli.HOME.mkdir()
+        self.file = cli.SKILLS / "demo/SKILL.md"
+        self.receipt = cli.HOME / "demo.receipt.json"
+        self.client = SubscriptionClient()
+        self.update = cli.update
+
+    def previous_install(self):
+        installed(self.home, "demo", origin=self.client.address)
+        self.original = self.receipt.read_bytes()
+
+    def assert_restored(self):
+        self.assertEqual(self.file.read_bytes(), b"ok")
+        self.assertEqual(self.receipt.read_bytes(), self.original)
+
+    def test_save_failure_skips_put(self):
+        self.previous_install()
+        original = self.receipt.lstat()
+        with patch("skill_share.save", side_effect=OSError("full")), self.assertRaisesRegex(OSError, "full"):
+            self.update(self.client, "me", "demo", "install")
+        self.assertEqual(self.client.mutations, [])
+        self.assert_restored()
+        self.assertTrue(os.path.samestat(original, self.receipt.lstat()))
+
+    def test_failure_after_receipt_replacement_restores_original(self):
+        from skill_share import save
+        self.previous_install()
+
+        def late_failure(path, value):
+            save(path, value)
+            raise OSError("close failed")
+
+        with patch("skill_share.save", late_failure), self.assertRaisesRegex(OSError, "close failed"):
+            self.update(self.client, "me", "demo", "install")
+        self.assertEqual(self.client.mutations, [])
+        self.assert_restored()
+
+    def test_save_failure_can_restore_without_allocating_a_directory(self):
+        self.previous_install()
+
+        def full_disk(*args):
+            no_space = patch("tempfile.mkdtemp", side_effect=OSError("no more directories"))
+            no_space.start()
+            self.addCleanup(no_space.stop)
+            raise OSError("receipt write failed")
+
+        with patch("skill_share.save", full_disk), self.assertRaisesRegex(OSError, "receipt write failed"):
+            self.update(self.client, "me", "demo", "install")
+        self.assertEqual(self.client.mutations, [])
+        self.assert_restored()
+
+    def test_unlink_failure_skips_delete(self):
+        self.previous_install()
+        with patch.object(Path, "unlink", side_effect=OSError("busy")), self.assertRaisesRegex(OSError, "busy"):
+            self.update(self.client, "me", "demo", "uninstall")
+        self.assertEqual(self.client.mutations, [])
+        self.assert_restored()
+
+    def reject(self, action, edit=False):
+        def check_local_commit():
+            if action == "install":
+                self.assertTrue(self.file.exists())
+                self.assertEqual(self.file.read_bytes(), b"new")
+                manifest = json.loads(self.client.routes["/api/registry/demo/manifest"])
+                self.assertEqual(json.loads(self.receipt.read_text())["files"], manifest["files"])
+                if edit:
+                    self.file.write_bytes(b"my changes")
+            else:
+                self.assertFalse(self.file.parent.exists())
+                self.assertFalse(self.receipt.exists())
+
+                if edit:
+                    self.file.parent.mkdir()
+                    self.file.write_bytes(b"my changes")
+            raise RuntimeError("Rejected")
+
+        self.client.on_request = check_local_commit
+        with self.assertRaisesRegex(RuntimeError, "Rejected"):
+            self.update(self.client, "me", "demo", action)
+        method = "PUT" if action == "install" else "DELETE"
+        self.assertEqual(self.client.mutations, [(method, "installs/demo")])
+
+    def test_rejected_install(self):
+        self.reject("install")
+        self.assertFalse(self.file.parent.exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_rejected_install_restores_orphan_receipt(self):
+        self.receipt.write_bytes(b"unreadable JSON")
+        self.reject("install")
+        self.assertFalse(self.file.parent.exists())
+        self.assertEqual(self.receipt.read_bytes(), b"unreadable JSON")
+
+    def test_rejected_upgrade(self):
+        self.previous_install()
+        self.reject("install")
+        self.assert_restored()
+
+    def test_rejected_uninstall(self):
+        self.previous_install()
+        self.reject("uninstall")
+        self.assert_restored()
+
+    def test_failed_receipt_restore_keeps_backup_and_reports_path(self):
+        self.previous_install()
+
+        def reject_delete():
+            self.assertFalse(self.receipt.exists())
+            raise RuntimeError("Rejected")
+
+        self.client.on_request = reject_delete
+        with (patch.object(Path, "replace", side_effect=OSError("restore failed")),
+              redirect_stderr(StringIO()) as warning,
+              self.assertRaisesRegex(OSError, "restore failed")):
+            self.update(self.client, "me", "demo", "uninstall")
+        self.assertEqual(self.client.mutations, [("DELETE", "installs/demo")])
+        self.assertEqual(self.file.read_bytes(), b"ok")
+        backups = list(self.receipt.parent.glob("*/demo.receipt.json"))
+        self.assertEqual([p.read_bytes() for p in backups], [self.original])
+        self.assertIn(str(backups[0]), warning.getvalue())
+
+    def assert_preserved(self, warning):
+        copies = list(self.home.glob(".agents/.skill-share-backup-*/demo/SKILL.md"))
+        self.assertEqual([p.read_bytes() for p in copies], [b"my changes"])
+        self.assertIn(str(copies[0].parents[1]), warning.getvalue())
+
+    def test_rejected_upgrade_preserves_pending_edits(self):
+        self.previous_install()
+        with redirect_stderr(StringIO()) as warning:
+            self.reject("install", edit=True)
+        self.assert_restored()
+        self.assert_preserved(warning)
+
+    def test_rejected_uninstall_preserves_recreated_directory(self):
+        self.previous_install()
+        with redirect_stderr(StringIO()) as warning:
+            self.reject("uninstall", edit=True)
+        self.assert_restored()
+        self.assert_preserved(warning)
+
+    def test_successful_upgrade_preserves_edits_to_open_file(self):
+        self.previous_install()
+        with self.file.open("r+b", buffering=0) as stream, redirect_stderr(StringIO()) as warning:
+            self.client.on_request = lambda: stream.write(b"my changes")
+            self.update(self.client, "me", "demo", "install")
+        self.assertEqual(self.file.read_bytes(), b"new")
+        self.assert_preserved(warning)
 
 
 class Distribution(unittest.TestCase):
